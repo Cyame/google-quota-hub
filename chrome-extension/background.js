@@ -83,7 +83,8 @@ async function getConfig() {
   const data = await chrome.storage.local.get({
     token: "",
     port: DEFAULT_PORT,
-    autoSyncEnabled: true,
+    autoSyncEnabled: false,
+    v152ManualDefaultApplied: false,
     cooldownMinutes: DEFAULT_COOLDOWN_MINUTES,
     enabledSites: DEFAULT_ENABLED_SITES,
     pendingUpdates: [],
@@ -497,6 +498,7 @@ async function runFullBackgroundSync(triggerLabel = "自动联动", isManual = f
   await chrome.storage.local.set({
     dailySyncDate: cfg.dailySyncDate,
     dailySyncCount: (cfg.dailySyncCount || 0) + 1,
+    lastFullSyncAt: Date.now(),
     syncInProgress: true,
     syncProgress: `准备同步 0/${total}...`,
     lastSyncLog: [],
@@ -605,14 +607,25 @@ function ensureHeartbeatAlarm() {
   chrome.alarms.create(HEARTBEAT_ALARM, { periodInMinutes: 2 });
 }
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(async () => {
   ensureHeartbeatAlarm();
-  evaluateLinkageTrigger("installed");
+  const stored = await chrome.storage.local.get({ v152ManualDefaultApplied: false });
+  if (!stored.v152ManualDefaultApplied) {
+    await chrome.storage.local.set({
+      autoSyncEnabled: false,
+      syncInProgress: false,
+      v152ManualDefaultApplied: true,
+    });
+  } else {
+    await chrome.storage.local.set({ syncInProgress: false });
+  }
+  await evaluateLinkageTrigger("installed");
 });
 
-chrome.runtime.onStartup.addListener(() => {
+chrome.runtime.onStartup.addListener(async () => {
   ensureHeartbeatAlarm();
-  evaluateLinkageTrigger("startup");
+  await chrome.storage.local.set({ syncInProgress: false });
+  await evaluateLinkageTrigger("startup");
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -636,7 +649,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const items = msg.payload?.items ?? [];
         if (items.length === 0) return;
         const cfg = await getConfig();
-        if (!cfg.token) return;
+        if (!cfg.token || !cfg.autoSyncEnabled) return;
         if (host) passiveHostTimestamps.set(host, now);
         const health = await checkAntigravityHealth(cfg.port, cfg.token);
         if (health.online && health.authenticated) {
@@ -679,6 +692,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         token: String(msg.token ?? "").trim(),
         port: Number(msg.port) || DEFAULT_PORT,
         autoSyncEnabled: Boolean(msg.autoSyncEnabled),
+        v152ManualDefaultApplied: true,
         cooldownMinutes: clampedCooldown,
         enabledSites: msg.enabledSites || DEFAULT_ENABLED_SITES,
       });

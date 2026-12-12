@@ -17,7 +17,7 @@ const logList = document.getElementById("logList");
 let currentSites = [];
 let currentEnabledSites = {};
 let currentLogs = [];
-let currentVersion = "1.5.1";
+let currentVersion = "1.5.2";
 let currentLastSyncAt = 0;
 let pollTimer = null;
 let isInitialized = false;
@@ -107,7 +107,7 @@ function startPolling() {
 function loadState() {
   chrome.runtime.sendMessage({ type: "POPUP_GET_STATE" }, (res) => {
     if (chrome.runtime.lastError || !res) return;
-    currentVersion = res.version || "1.5.1";
+    currentVersion = res.version || "1.5.2";
     if (extVersion) {
       extVersion.textContent = `v${currentVersion}`;
     }
@@ -119,6 +119,7 @@ function loadState() {
       tokenInput.value = res.config?.token || "";
       portText.textContent = String(res.config?.port || 47921);
       autoSyncCheck.checked = Boolean(res.config?.autoSyncEnabled);
+      cooldownSelect.disabled = !autoSyncCheck.checked;
       const validCooldowns = ["60", "180", "360", "720"];
       const rawCooldown = String(res.config?.cooldownMinutes || 180);
       cooldownSelect.value = validCooldowns.includes(rawCooldown) ? rawCooldown : "180";
@@ -220,7 +221,10 @@ tokenInput.addEventListener("keydown", (e) => {
   }
 });
 
-autoSyncCheck.addEventListener("change", saveConfig);
+autoSyncCheck.addEventListener("change", () => {
+  cooldownSelect.disabled = !autoSyncCheck.checked;
+  saveConfig();
+});
 cooldownSelect.addEventListener("change", saveConfig);
 
 if (resetGuardBtn) {

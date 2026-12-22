@@ -20,7 +20,15 @@ cd "$REPO_ROOT"
 PM="${1:-npm}"
 case "$PM" in
   npm) LOCK=package-lock.json; INSTALL=(npm ci); PROD=(npm ci --omit=dev) ;;
-  pnpm) LOCK=pnpm-lock.yaml; INSTALL=(pnpm install --frozen-lockfile); PROD=("${INSTALL[@]}" --prod --ignore-scripts) ;;
+  pnpm)
+    if ! command -v pnpm >/dev/null 2>&1; then
+      echo "错误: 未检测到 pnpm，请先安装 pnpm（https://pnpm.io/installation），或不带参数运行脚本以使用 npm。" >&2
+      exit 1
+    fi
+    LOCK=pnpm-lock.yaml
+    INSTALL=(pnpm install --frozen-lockfile)
+    PROD=("${INSTALL[@]}" --prod --ignore-scripts)
+    ;;
   *) echo "用法: bash install.sh [npm|pnpm]" >&2; exit 2 ;;
 esac
 

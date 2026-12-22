@@ -1,4 +1,4 @@
-﻿﻿param([ValidateSet("npm", "pnpm")][string]$PackageManager = "npm")
+﻿param([ValidateSet("npm", "pnpm")][string]$PackageManager = "npm")
 $ErrorActionPreference = "Stop"
 
 Write-Host "=== Google 额度中心 (google-quota-hub) Windows 一键安装 ===" -ForegroundColor Cyan
@@ -13,6 +13,11 @@ $nodeVerRaw = (node -v).Trim().TrimStart("v")
 $nodeMajor = [int]($nodeVerRaw.Split(".")[0])
 if ($nodeMajor -lt 20) {
     Write-Error "当前 Node.js 版本为 v$nodeVerRaw，需要 >= 20.0.0。"
+    exit 1
+}
+
+if ($PackageManager -eq "pnpm" -and -not (Get-Command pnpm -ErrorAction SilentlyContinue)) {
+    Write-Error "未检测到 pnpm，请先安装 pnpm（https://pnpm.io/installation），或不带参数运行脚本以使用 npm。"
     exit 1
 }
 

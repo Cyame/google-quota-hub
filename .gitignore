@@ -1,5 +1,6 @@
 node_modules/
 dist/
+firefox-extension/
 tmp-data/
 *.log
 npm-debug.log*

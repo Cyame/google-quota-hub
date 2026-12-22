@@ -1,3 +1,5 @@
+// Firefox exposes Promise-based APIs under browser; Chromium MV3 uses chrome.
+const api = globalThis.browser ?? globalThis.chrome;
 const DEFAULT_PORT = 47921;
 const HEARTBEAT_ALARM = "antigravity-heartbeat";
 const DEFAULT_COOLDOWN_MINUTES = 180;
@@ -80,7 +82,7 @@ function getTodayDateKey() {
 }
 
 async function getConfig() {
-  const data = await chrome.storage.local.get({
+  const data = await api.storage.local.get({
     token: "",
     port: DEFAULT_PORT,
     autoSyncEnabled: false,
@@ -231,7 +233,7 @@ async function flushPendingUpdates(cfg) {
 
   const result = await postSync(cfg.port, cfg.token, "离线缓存冲刷", items);
   if (result.ok) {
-    await chrome.storage.local.set({ pendingUpdates: [] });
+    await api.storage.local.set({ pendingUpdates: [] });
     return true;
   }
   return false;
@@ -243,7 +245,7 @@ function waitForTabLoad(tabId, timeoutMs = 15000) {
     const done = (ok) => {
       if (settled) return;
       settled = true;
-      chrome.tabs.onUpdated.removeListener(listener);
+      api.tabs.onUpdated.removeListener(listener);
       clearTimeout(timer);
       resolve(ok);
     };
@@ -254,7 +256,7 @@ function waitForTabLoad(tabId, timeoutMs = 15000) {
       }
     };
 
-    chrome.tabs.onUpdated.addListener(listener);
+    api.tabs.onUpdated.addListener(listener);
     const timer = setTimeout(() => done(false), timeoutMs);
   });
 }
@@ -275,7 +277,7 @@ async function collectSiteInBackground(site, cfg) {
       ? `https://console.cloud.google.com/billing/${cfg.cachedBillingAccountId}/credits/all`
       : site.url;
   try {
-    tab = await chrome.tabs.create({ url: observedUrl, active: false });
+    tab = await api.tabs.create({ url: observedUrl, active: false });
     if (!tab || typeof tab.id !== "number") {
       return {
         site: site.label,
@@ -293,7 +295,7 @@ async function collectSiteInBackground(site, cfg) {
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       await sleep(site.key === "flow" || site.key === "gcp_billing" ? 2500 : 2000);
       try {
-        const currentTab = await chrome.tabs.get(tab.id);
+        const currentTab = await api.tabs.get(tab.id);
         if (currentTab?.url) {
           observedUrl = currentTab.url;
           if (observedUrl.includes("accounts.google.com")) {
@@ -311,17 +313,17 @@ async function collectSiteInBackground(site, cfg) {
       }
 
       try {
-        lastResponse = await chrome.tabs.sendMessage(tab.id, { type: "EXTRACT_QUOTA" });
+        lastResponse = await api.tabs.sendMessage(tab.id, { type: "EXTRACT_QUOTA" });
       } catch (sendErr) {
         const msg = sendErr instanceof Error ? sendErr.message : String(sendErr);
         if (msg.includes("Receiving end does not exist")) {
           try {
-            await chrome.scripting.executeScript({
+            await api.scripting.executeScript({
               target: { tabId: tab.id },
               files: ["content.js"],
             });
             await sleep(400);
-            lastResponse = await chrome.tabs.sendMessage(tab.id, { type: "EXTRACT_QUOTA" });
+            lastResponse = await api.tabs.sendMessage(tab.id, { type: "EXTRACT_QUOTA" });
           } catch {
             lastResponse = null;
           }
@@ -366,28 +368,28 @@ async function collectSiteInBackground(site, cfg) {
     ) {
       const accountId = lastResponse.discoveredBillingAccountId;
       if (accountId !== cfg?.cachedBillingAccountId) {
-        await chrome.storage.local.set({ cachedBillingAccountId: accountId });
+        await api.storage.local.set({ cachedBillingAccountId: accountId });
       }
       const targetSubUrl = `https://console.cloud.google.com/billing/${accountId}/credits/all`;
       if (!observedUrl.includes("/credits")) {
         observedUrl = targetSubUrl;
-        await chrome.tabs.update(tab.id, { url: targetSubUrl });
+        await api.tabs.update(tab.id, { url: targetSubUrl });
         await waitForTabLoad(tab.id, 15000);
         for (let attempt = 0; attempt < 5; attempt++) {
           await sleep(2500);
           let detailResp = null;
           try {
-            detailResp = await chrome.tabs.sendMessage(tab.id, { type: "EXTRACT_QUOTA" });
+            detailResp = await api.tabs.sendMessage(tab.id, { type: "EXTRACT_QUOTA" });
           } catch (sendErr) {
             const msg = sendErr instanceof Error ? sendErr.message : String(sendErr);
             if (msg.includes("Receiving end does not exist")) {
               try {
-                await chrome.scripting.executeScript({
+                await api.scripting.executeScript({
                   target: { tabId: tab.id },
                   files: ["content.js"],
                 });
                 await sleep(400);
-                detailResp = await chrome.tabs.sendMessage(tab.id, { type: "EXTRACT_QUOTA" });
+                detailResp = await api.tabs.sendMessage(tab.id, { type: "EXTRACT_QUOTA" });
               } catch {
                 detailResp = null;
               }
@@ -463,7 +465,7 @@ async function collectSiteInBackground(site, cfg) {
     };
   } finally {
     if (tab && typeof tab.id === "number") {
-      chrome.tabs.remove(tab.id).catch(() => {});
+      api.tabs.remove(tab.id).catch(() => {});
     }
   }
 }
@@ -479,7 +481,7 @@ async function runFullBackgroundSync(triggerLabel = "自动联动", isManual = f
 
   const guard = checkRateLimitGuard(cfg, isManual);
   if (!guard.allowed) {
-    await chrome.storage.local.set({ syncProgress: guard.message });
+    await api.storage.local.set({ syncProgress: guard.message });
     return { ok: false, blocked: true, message: guard.message };
   }
 
@@ -495,7 +497,7 @@ async function runFullBackgroundSync(triggerLabel = "自动联动", isManual = f
   let totalSyncedCount = 0;
   let breakerTriggered = false;
 
-  await chrome.storage.local.set({
+  await api.storage.local.set({
     dailySyncDate: cfg.dailySyncDate,
     dailySyncCount: (cfg.dailySyncCount || 0) + 1,
     lastFullSyncAt: Date.now(),
@@ -507,7 +509,7 @@ async function runFullBackgroundSync(triggerLabel = "自动联动", isManual = f
   try {
     for (let idx = 0; idx < activeSites.length; idx++) {
       const site = activeSites[idx];
-      await chrome.storage.local.set({
+      await api.storage.local.set({
         syncProgress: `正在同步 ${idx + 1}/${total}：${site.label}...`,
       });
 
@@ -527,7 +529,7 @@ async function runFullBackgroundSync(triggerLabel = "自动联动", isManual = f
         }
       }
 
-      await chrome.storage.local.set({
+      await api.storage.local.set({
         lastSyncLog: [...logs],
       });
 
@@ -540,7 +542,7 @@ async function runFullBackgroundSync(triggerLabel = "自动联动", isManual = f
           res.reason === "network_or_rate_limit"
             ? "Google 控制台资源加载受阻或触发频控"
             : "检测到安全验证或登录校验";
-        await chrome.storage.local.set({
+        await api.storage.local.set({
           circuitBreakerUntil: Date.now() + CIRCUIT_BREAKER_MS,
           circuitBreakerReason: reasonLabel,
         });
@@ -556,7 +558,7 @@ async function runFullBackgroundSync(triggerLabel = "自动联动", isManual = f
     const finalMsg = breakerTriggered
       ? "检测到限流/加载阻断，已自动中止并熔断暂停 2 小时保护账号"
       : `已完成 ${total}/${total} 个站点巡检，更新 ${totalSyncedCount} 项`;
-    await chrome.storage.local.set({
+    await api.storage.local.set({
       lastFullSyncAt: Date.now(),
       syncInProgress: false,
       syncProgress: finalMsg,
@@ -566,7 +568,7 @@ async function runFullBackgroundSync(triggerLabel = "自动联动", isManual = f
     return { ok: !breakerTriggered, message: finalMsg, logs, count: totalSyncedCount };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
-    await chrome.storage.local.set({
+    await api.storage.local.set({
       syncInProgress: false,
       syncProgress: `同步异常：${errMsg}`,
       lastSyncLog: logs,
@@ -574,7 +576,7 @@ async function runFullBackgroundSync(triggerLabel = "自动联动", isManual = f
     return { ok: false, message: errMsg, logs };
   } finally {
     isSyncRunning = false;
-    await chrome.storage.local.set({ syncInProgress: false });
+    await api.storage.local.set({ syncInProgress: false });
   }
 }
 
@@ -586,10 +588,10 @@ async function evaluateLinkageTrigger(sourceEvent) {
   const isOnline = health.online && health.authenticated;
   const becameOnline = !cfg.wasAntigravityOnline && isOnline;
 
-  await chrome.storage.local.set({ wasAntigravityOnline: isOnline });
+  await api.storage.local.set({ wasAntigravityOnline: isOnline });
   if (!isOnline) return;
 
-  // 先把 Chrome 平时逛网页缓存的更新推送给 Antigravity
+  // 先推送浏览器缓存的更新
   await flushPendingUpdates(cfg);
 
   if (!cfg.autoSyncEnabled) return;
@@ -598,43 +600,43 @@ async function evaluateLinkageTrigger(sourceEvent) {
   if (!guard.allowed) return;
 
   if (sourceEvent === "startup" || becameOnline) {
-    const label = sourceEvent === "startup" ? "Chrome 启动自动同步" : "Antigravity 上线联动同步";
+    const label = sourceEvent === "startup" ? "浏览器启动自动同步" : "Antigravity 上线联动同步";
     await runFullBackgroundSync(label, false);
   }
 }
 
 function ensureHeartbeatAlarm() {
-  chrome.alarms.create(HEARTBEAT_ALARM, { periodInMinutes: 2 });
+  api.alarms.create(HEARTBEAT_ALARM, { periodInMinutes: 2 });
 }
 
-chrome.runtime.onInstalled.addListener(async () => {
+api.runtime.onInstalled.addListener(async () => {
   ensureHeartbeatAlarm();
-  const stored = await chrome.storage.local.get({ v152ManualDefaultApplied: false });
+  const stored = await api.storage.local.get({ v152ManualDefaultApplied: false });
   if (!stored.v152ManualDefaultApplied) {
-    await chrome.storage.local.set({
+    await api.storage.local.set({
       autoSyncEnabled: false,
       syncInProgress: false,
       v152ManualDefaultApplied: true,
     });
   } else {
-    await chrome.storage.local.set({ syncInProgress: false });
+    await api.storage.local.set({ syncInProgress: false });
   }
   await evaluateLinkageTrigger("installed");
 });
 
-chrome.runtime.onStartup.addListener(async () => {
+api.runtime.onStartup.addListener(async () => {
   ensureHeartbeatAlarm();
-  await chrome.storage.local.set({ syncInProgress: false });
+  await api.storage.local.set({ syncInProgress: false });
   await evaluateLinkageTrigger("startup");
 });
 
-chrome.alarms.onAlarm.addListener((alarm) => {
+api.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === HEARTBEAT_ALARM) {
     evaluateLinkageTrigger("heartbeat");
   }
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || !msg.type) return false;
 
   if (msg.type === "PASSIVE_QUOTA_UPDATE") {
@@ -656,7 +658,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           await postSync(cfg.port, cfg.token, `网页实时同步 (${host})`, items);
         } else {
           const merged = [...(cfg.pendingUpdates || []), ...items].slice(-40);
-          await chrome.storage.local.set({ pendingUpdates: merged });
+          await api.storage.local.set({ pendingUpdates: merged });
         }
       } catch {
         // ignore background passive update errors
@@ -670,7 +672,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const cfg = await getConfig();
       const health = await checkAntigravityHealth(cfg.port, cfg.token);
       sendResponse({
-        version: chrome.runtime.getManifest().version,
+        version: api.runtime.getManifest().version,
         sites: SITES,
         config: cfg,
         health,
@@ -688,7 +690,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         MIN_AUTO_COOLDOWN_MINUTES,
         Number(msg.cooldownMinutes) || DEFAULT_COOLDOWN_MINUTES
       );
-      await chrome.storage.local.set({
+      await api.storage.local.set({
         token: String(msg.token ?? "").trim(),
         port: Number(msg.port) || DEFAULT_PORT,
         autoSyncEnabled: Boolean(msg.autoSyncEnabled),
@@ -698,7 +700,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       });
       const cfg = await getConfig();
       const health = await checkAntigravityHealth(cfg.port, cfg.token);
-      await chrome.storage.local.set({
+      await api.storage.local.set({
         wasAntigravityOnline: health.online && health.authenticated,
       });
       if (health.online && health.authenticated) {
@@ -711,7 +713,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === "POPUP_RESET_GUARD") {
     (async () => {
-      await chrome.storage.local.set({
+      await api.storage.local.set({
         circuitBreakerUntil: 0,
         circuitBreakerReason: "",
         lastFullSyncAt: 0,
@@ -730,12 +732,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const cfg = await getConfig();
       const guard = checkRateLimitGuard(cfg, true);
       if (!guard.allowed) {
-        await chrome.storage.local.set({ syncProgress: guard.message });
+        await api.storage.local.set({ syncProgress: guard.message });
         sendResponse({ ok: false, blocked: true, message: guard.message });
         return;
       }
       runFullBackgroundSync("手动一键同步", true).catch((err) => {
-        console.error("[google-quota-hub-chrome] sync failed:", err);
+        console.error("[google-quota-hub] sync failed:", err);
       });
       sendResponse({ ok: true, started: true });
     })();

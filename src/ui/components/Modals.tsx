@@ -728,20 +728,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </form>
 
-        {/* 3. Google Chrome 自动同步扩展配对 */}
+        {/* 3. 浏览器扩展配对 */}
         <div className="section-box">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <h3 className="section-title">3. Google Chrome 自动同步扩展配对</h3>
+            <h3 className="section-title">3. 浏览器扩展配对</h3>
             <span className={`badge ${bridge.running ? "badge-success" : "badge-warning"}`}>
               {bridge.running ? `监听中 127.0.0.1:${bridge.port}` : `端口 ${bridge.port} 未监听`}
             </span>
           </div>
           <div className="card-subtitle">
-            安装伴生 Chrome 扩展后，只要同时打开 Chrome（保持 Google 登录态）与 Antigravity，即可自动采集 Google One、Colab、Flow、Developer Program $10 赠金、GCP 结算等真实余额并实时同步到此面板。
+            在已登录 Google 的浏览器中安装扩展，粘贴 Token 并保存。点击「立即全量同步」采集额度，或在扩展中开启自动同步。
           </div>
 
           <div className="form-field">
-            <label className="form-label">本机配对 Token（点击复制后粘贴到 Chrome 扩展）</label>
+            <label className="form-label">本机配对 Token（点击复制后粘贴到浏览器扩展）</label>
             <div style={{ display: "flex", gap: 8 }}>
               <input
                 ref={tokenInputRef}
@@ -762,9 +762,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           <div className="card-subtitle">
-            Chrome 扩展目录：<code>&lt;仓库目录&gt;/chrome-extension</code>
+            Chrome：在 <code>chrome://extensions</code> 开启开发者模式，加载已解压的 <code>chrome-extension</code> 目录。
             <br />
-            加载步骤：Chrome 地址栏打开 <code>chrome://extensions</code> → 开启右上角「开发者模式」→ 点击「加载已解压的扩展程序」选择上述目录 → 点击扩展图标粘贴 Token 保存。
+            Firefox / Zen：在 <code>about:debugging#/runtime/this-firefox</code> 临时加载 <code>firefox-extension/manifest.json</code>，重启浏览器后需重新加载。
           </div>
 
           {bridge.lastBrowserSyncMessage && (

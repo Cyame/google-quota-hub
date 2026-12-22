@@ -33,6 +33,7 @@ function isAllowedOrigin(origin: string | undefined): boolean {
   if (!origin) return true;
   return (
     origin.startsWith("chrome-extension://") ||
+    origin.startsWith("moz-extension://") ||
     origin.startsWith("edge-extension://")
   );
 }
@@ -204,7 +205,7 @@ export class QuotaBridgeServer {
         this.store.setBridgeRuntimeInfo({ port: this.port, running: false });
         if (err.code === "EADDRINUSE") {
           console.error(
-            `[google-quota-hub] Bridge port 127.0.0.1:${this.port} is already in use; Chrome bridge disabled for this process.`
+            `[google-quota-hub] Bridge port 127.0.0.1:${this.port} is already in use; Browser bridge disabled for this process.`
           );
         } else {
           console.error(
@@ -223,7 +224,7 @@ export class QuotaBridgeServer {
         this.running = true;
         this.store.setBridgeRuntimeInfo({ port: this.port, running: true });
         console.error(
-          `[google-quota-hub] Chrome sync bridge listening on http://127.0.0.1:${this.port}`
+          `[google-quota-hub] Browser sync bridge listening on http://127.0.0.1:${this.port}`
         );
         if (!settled) {
           settled = true;

@@ -10,6 +10,7 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
 }
 
 $nodeVerRaw = (node -v).Trim().TrimStart("v")
+$nodePath = (Get-Command node).Source
 $nodeMajor = [int]($nodeVerRaw.Split(".")[0])
 if ($nodeMajor -lt 20) {
     Write-Error "当前 Node.js 版本为 v$nodeVerRaw，需要 >= 20.0.0。"
@@ -51,6 +52,8 @@ Copy-Item -Force (Join-Path $repoRoot $lockFile) $targetDir
 Copy-Item -Recurse -Force (Join-Path $repoRoot "assets") $targetDir
 Copy-Item -Recurse -Force (Join-Path $repoRoot "skills") $targetDir
 Copy-Item -Recurse -Force (Join-Path $repoRoot "dist") $targetDir
+& $nodePath (Join-Path $repoRoot "scripts\patch-mcp-config.mjs") (Join-Path $targetDir "mcp_config.json") $nodePath
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # 4. 在目标目录安装生产依赖
 Write-Host "[4/4] 正在安装运行时生产依赖..." -ForegroundColor Yellow

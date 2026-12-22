@@ -70,7 +70,7 @@ chmod +x install.sh
 
 以上命令默认使用 npm。改用 pnpm 时，直接执行 `bash install.sh pnpm`（macOS / Linux）或 `.\install.ps1 pnpm`（Windows），无需先执行 npm 命令。建议同一工作目录只使用一种包管理器。
 
-脚本会构建服务端、单文件 UI 和 Firefox 扩展，并将插件部署到 `~/.gemini/config/plugins/google-quota-hub/`。两种包管理器分别使用 `package-lock.json` 和 `pnpm-lock.yaml`，修改依赖时请同步更新两份锁文件。
+脚本会构建服务端、单文件 UI 和 Firefox 扩展，并将插件部署到 `~/.gemini/config/plugins/google-quota-hub/`。安装脚本会把部署目录 `mcp_config.json` 中的 `command` 改成安装时 Node 的绝对路径，避免从图形界面启动 Antigravity 时找不到 mise / nvm 管理的 `node`。两种包管理器分别使用 `package-lock.json` 和 `pnpm-lock.yaml`，修改依赖时请同步更新两份锁文件。
 
 <details>
 <summary>手动安装步骤（展开查看）</summary>
@@ -126,6 +126,7 @@ npm run build
 
 ## 八、常见问题排查
 
+- **Antigravity 报错 `node is not installed or not on PATH`**：图形界面启动的 Antigravity 可能没有加载 mise / nvm 的 PATH。重新运行安装脚本会自动把 Node 绝对路径写入部署目录的 `mcp_config.json`；修改后重启或重新加载插件即可。也可手动把 `command` 改成 `which node` 输出的绝对路径。
 - **浏览器扩展显示「Token 未匹配」**：确认粘贴的是设置弹窗里的 **32 位十六进制 Token**（没有误粘文件夹路径或前后空格）。
 - **Antigravity 内无法直接点「复制 Token」**：部分沙盒环境会限制剪贴板 API，点击后若提示「已选中，请按 Ctrl+C」，直接按 `Ctrl+C` 复制即可。
 - **扩展里显示 `gstatic.com` 加载失败**：检查代理规则是否包含 `*.gstatic.com`，修好网络后可在扩展弹窗点击 **「解除保护」** 立即恢复同步（或等待熔断冷却结束）；历史已同步的额度数据不会丢失。

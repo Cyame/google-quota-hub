@@ -8,6 +8,7 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
+NODE_BIN="$(command -v node)"
 NODE_MAJOR=$(node -p "process.versions.node.split('.')[0]")
 if [ "$NODE_MAJOR" -lt 20 ]; then
   echo "错误: 当前 Node.js 主版本为 $NODE_MAJOR，需要 >= 20" >&2
@@ -44,6 +45,7 @@ mkdir -p "$TARGET_DIR"
 
 cp -f "$REPO_ROOT/plugin.json" "$REPO_ROOT/mcp_config.json" "$REPO_ROOT/package.json" "$TARGET_DIR/"
 cp -f "$LOCK" "$TARGET_DIR/"
+"$NODE_BIN" "$REPO_ROOT/scripts/patch-mcp-config.mjs" "$TARGET_DIR/mcp_config.json" "$NODE_BIN"
 cp -Rf "$REPO_ROOT/assets" "$REPO_ROOT/skills" "$REPO_ROOT/dist" "$TARGET_DIR/"
 
 echo "[4/4] 正在安装运行时生产依赖..."

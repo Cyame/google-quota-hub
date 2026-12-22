@@ -24,7 +24,7 @@ interface QuotaCardProps {
 
 const SOURCE_META: Record<DataSourceType, { label: string; className: string }> = {
   api_sync: { label: "API 自动同步", className: "badge-blue" },
-  browser_sync: { label: "Chrome 同步", className: "badge-success" },
+  browser_sync: { label: "浏览器同步", className: "badge-success" },
   manual: { label: "手动追踪", className: "badge-neutral" },
   local_import: { label: "本地导入", className: "badge-success" },
 };
@@ -139,7 +139,7 @@ export const QuotaCard: React.FC<QuotaCardProps> = ({
         </div>
         {item.synced === false && (
           <div className="unsynced-hint">
-            尚未同步真实数据（安装 Chrome 扩展后自动同步，或点击下方「校准」）
+            尚未同步真实数据（使用浏览器扩展同步，或点击下方「校准」）
           </div>
         )}
         {item.statusNote && (

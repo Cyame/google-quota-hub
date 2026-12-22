@@ -144,7 +144,7 @@ export const App: React.FC = () => {
     }
   }, [isConnected, app, applyHostStyling]);
 
-  // 每 10 秒静默轮询刷新，确保 Chrome 扩展推送新数据后无需刷新即可更新
+  // 每 10 秒静默轮询刷新，确保浏览器扩展推送新数据后无需刷新即可更新
   useEffect(() => {
     if (!isConnected || !app) return;
     const timer = setInterval(() => {
@@ -312,7 +312,7 @@ export const App: React.FC = () => {
       setDashboard(next);
       setNotice({
         type: "info",
-        text: "已清零全部演示/历史用量，等待 Chrome 扩展或 GCP API 同步真实数据。",
+        text: "已清零全部演示/历史用量，等待浏览器扩展或 GCP API 同步真实数据。",
       });
     }
   }, [callTool]);
@@ -450,8 +450,8 @@ export const App: React.FC = () => {
                   {" · "}
                   <span className={dashboard.bridge.running ? "bridge-ok" : "bridge-off"}>
                     {dashboard.bridge.running
-                      ? `Chrome 同步通道就绪 :${dashboard.bridge.port}`
-                      : `Chrome 通道未监听`}
+                      ? `浏览器同步通道就绪 :${dashboard.bridge.port}`
+                      : `浏览器通道未监听`}
                   </span>
                   {dashboard.bridge.lastBrowserSyncAt && (
                     <>
@@ -567,7 +567,7 @@ export const App: React.FC = () => {
             <div className="kpi-meta">
               <span>总赠金 ${dashboard.summary.totalCreditsUsd.toFixed(2)}</span>
               <span>
-                Chrome 同步 {dashboard.bridge?.syncedItemsCount ?? 0} 项 · API {dashboard.summary.apiSyncedCount} 项
+                浏览器同步 {dashboard.bridge?.syncedItemsCount ?? 0} 项 · API {dashboard.summary.apiSyncedCount} 项
               </span>
             </div>
           </div>

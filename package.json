@@ -9,7 +9,8 @@
     "typecheck:ui": "tsc --noEmit -p tsconfig.json",
     "build:server": "tsc -p tsconfig.server.json",
     "build:ui": "vite build",
-    "build": "npm run clean && npm run build:server && npm run build:ui",
+    "build:firefox": "node scripts/build-firefox.mjs",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.server.json && vite build && node scripts/build-firefox.mjs",
     "dev:ui": "vite",
     "start:server": "node dist/server/index.js"
   },

@@ -66,7 +66,7 @@ function formatSummaryMarkdown(
       summary.monthlyDevCreditClaimed ? "本月已领取" : "本月待领取提醒"
     }（剩余 $${summary.monthlyDevCreditRemainingUsd.toFixed(2)}，${summary.monthlyDevCreditCountdown}）`,
     `- Colab 算力剩余：${summary.colabRemainingCu} CU | AI 创意积分池剩余：${summary.aiCreditsRemaining} Credits`,
-    `- 预警统计：高危 ${summary.criticalCount} 项 / 警告 ${summary.warningCount} 项（共追踪 ${summary.totalItems} 项，Chrome 自动同步 ${browserSyncedCount} 项 / API 同步 ${summary.apiSyncedCount} 项）`,
+    `- 预警统计：高危 ${summary.criticalCount} 项 / 警告 ${summary.warningCount} 项（共追踪 ${summary.totalItems} 项，浏览器同步 ${browserSyncedCount} 项 / API 同步 ${summary.apiSyncedCount} 项）`,
     "",
   ];
 
@@ -79,7 +79,7 @@ function formatSummaryMarkdown(
         item.source === "api_sync"
           ? "API自动同步"
           : item.source === "browser_sync"
-            ? "Chrome自动同步"
+            ? "浏览器同步"
             : item.source === "local_import"
               ? "本地导入"
               : "手动追踪";

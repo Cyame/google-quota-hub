@@ -105,7 +105,7 @@ export async function runGcpSync(store: QuotaStore): Promise<GcpSyncResult> {
 
   if (!cfg.projectId) {
     const msg =
-      "GCP API 同步未启用（Chrome 扩展自动同步通道正常运行）。如需拉取 Gemini API RPD/RPM，请在「设置」中填入 GCP Project ID 并完成 gcloud auth application-default login。";
+      "GCP API 同步未启用（不影响浏览器扩展同步）。如需拉取 Gemini API RPD/RPM，请在「设置」中填入 GCP Project ID 并完成 gcloud auth application-default login。";
     const dashboard = store.applyGcpSyncOutcome({
       status: "degraded",
       message: msg,

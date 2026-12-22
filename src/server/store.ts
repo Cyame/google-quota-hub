@@ -665,8 +665,8 @@ export class QuotaStore {
     ).length;
     const message =
       updatedIds.length > 0
-        ? `Chrome 扩展本次更新 ${updatedIds.length} 项（共已同步 ${totalBrowserSynced} 项真实数据）${triggerLabel}`
-        : `收到 Chrome 同步请求，但未匹配到可更新的额度项${triggerLabel}`;
+        ? `浏览器扩展本次更新 ${updatedIds.length} 项（共已同步 ${totalBrowserSynced} 项真实数据）${triggerLabel}`
+        : `收到浏览器同步请求，但未匹配到可更新的额度项${triggerLabel}`;
 
     this.persist({
       ...this.state,

@@ -745,6 +745,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div style={{ display: "flex", gap: 8 }}>
               <input
                 ref={tokenInputRef}
+                type="password"
+                autoComplete="off"
                 className="form-input"
                 readOnly
                 value={bridge.token}
@@ -764,7 +766,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="card-subtitle">
             Chrome：在 <code>chrome://extensions</code> 开启开发者模式，加载已解压的 <code>chrome-extension</code> 目录。
             <br />
-            Firefox / Zen：在 <code>about:debugging#/runtime/this-firefox</code> 临时加载 <code>firefox-extension/manifest.json</code>，重启浏览器后需重新加载。
+            Firefox / Zen：在 <code>about:addons</code> 点击齿轮，选择「从文件安装附加组件」，打开经 Mozilla 签名的 .xpi 文件。
           </div>
 
           {bridge.lastBrowserSyncMessage && (

@@ -13,3 +13,6 @@ state.json
 *-credentials*.json
 *.pem
 *.key
+
+billing-currencies.json
+quota-hub.local.json

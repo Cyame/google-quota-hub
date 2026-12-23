@@ -19,8 +19,8 @@ const SITES = [
   },
   {
     key: "google_one_ai",
-    label: "Google One AI 权益 & 积分",
-    url: "https://one.google.com/ai",
+    label: "Google One · AI 和 Flow 点数活动",
+    url: "https://one.google.com/ai/activity",
     defaultEnabled: true,
   },
   {
@@ -49,8 +49,8 @@ const SITES = [
   },
   {
     key: "gemini_web",
-    label: "Gemini 网页端状态检测",
-    url: "https://gemini.google.com/app",
+    label: "Gemini · 5 小时和每周用量",
+    url: "https://gemini.google.com/usage",
     defaultEnabled: true,
   },
   {
@@ -90,6 +90,7 @@ async function getConfig() {
     cooldownMinutes: DEFAULT_COOLDOWN_MINUTES,
     enabledSites: DEFAULT_ENABLED_SITES,
     pendingUpdates: [],
+    syncStoreId: "",
     lastFullSyncAt: 0,
     lastSyncLog: [],
     syncInProgress: false,
@@ -277,7 +278,12 @@ async function collectSiteInBackground(site, cfg) {
       ? `https://console.cloud.google.com/billing/${cfg.cachedBillingAccountId}/credits/all`
       : site.url;
   try {
-    tab = await api.tabs.create({ url: observedUrl, active: false });
+    const options = { url: observedUrl, active: false };
+    if (cfg.syncStoreId) options.cookieStoreId = cfg.syncStoreId;
+    tab = await api.tabs.create(options);
+    if (cfg.syncStoreId && tab?.cookieStoreId !== cfg.syncStoreId) {
+      throw new Error("后台标签页容器不匹配，请重新绑定容器");
+    }
     if (!tab || typeof tab.id !== "number") {
       return {
         site: site.label,
@@ -294,17 +300,25 @@ async function collectSiteInBackground(site, cfg) {
     let lastResponse = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       await sleep(site.key === "flow" || site.key === "gcp_billing" ? 2500 : 2000);
+      const request = { type: "EXTRACT_QUOTA" };
       try {
         const currentTab = await api.tabs.get(tab.id);
+        // Only the tab created by this sync may open a profile dropdown.
+        if (site.key === "flow" && currentTab.active === false && attempt < maxAttempts - 1) {
+          request.openFlowMenu = true;
+        }
         if (currentTab?.url) {
           observedUrl = currentTab.url;
-          if (observedUrl.includes("accounts.google.com")) {
+          if (new URL(observedUrl).hostname === "accounts.google.com") {
+            // Account selection and SSO can briefly redirect via this host.
+            lastResponse = null;
+            if (attempt + 1 < maxAttempts) continue;
             return {
               site: site.label,
               status: "skipped",
-              detail: "未登录 Google 账号（已跳过）",
+              detail: "停留在 Google 登录或验证页，请检查当前容器的登录状态",
               items: [],
-              debug: { finalUrl: observedUrl, snippet: "" },
+              debug: { finalUrl: "https://accounts.google.com/", snippet: "" },
             };
           }
         }
@@ -313,7 +327,7 @@ async function collectSiteInBackground(site, cfg) {
       }
 
       try {
-        lastResponse = await api.tabs.sendMessage(tab.id, { type: "EXTRACT_QUOTA" });
+        lastResponse = await api.tabs.sendMessage(tab.id, request);
       } catch (sendErr) {
         const msg = sendErr instanceof Error ? sendErr.message : String(sendErr);
         if (msg.includes("Receiving end does not exist")) {
@@ -323,7 +337,7 @@ async function collectSiteInBackground(site, cfg) {
               files: ["content.js"],
             });
             await sleep(400);
-            lastResponse = await api.tabs.sendMessage(tab.id, { type: "EXTRACT_QUOTA" });
+            lastResponse = await api.tabs.sendMessage(tab.id, request);
           } catch {
             lastResponse = null;
           }
@@ -429,14 +443,13 @@ async function collectSiteInBackground(site, cfg) {
     };
 
     if (lastResponse.skipped) {
-      const reasonText =
-        lastResponse.reason === "not_logged_in"
-          ? "未登录 Google 账号（已跳过）"
-          : lastResponse.reason === "network_or_rate_limit"
-            ? "网络/代理加载 gstatic 失败或触发限流（已跳过并暂停）"
-            : lastResponse.reason === "verification_required" || lastResponse.reason === "verification_or_login"
-              ? "需要登录或验证（已跳过并暂停）"
-              : `已跳过：${lastResponse.reason}`;
+      const reasonText = {
+        public_page: "当前为公开介绍页，未获取账户额度",
+        not_logged_in: "未登录 Google 账号（已跳过）",
+        network_or_rate_limit: "网络/代理加载 gstatic 失败或触发限流（已跳过并暂停）",
+        verification_required: "需要登录或验证（已跳过并暂停）",
+        verification_or_login: "需要登录或验证（已跳过并暂停）",
+      }[lastResponse.reason] || `已跳过：${lastResponse.reason}`;
       return {
         site: site.label,
         status: "skipped",
@@ -451,7 +464,13 @@ async function collectSiteInBackground(site, cfg) {
     return {
       site: site.label,
       status: items.length > 0 ? "ok" : "empty",
-      detail: items.length > 0 ? `采集到 ${items.length} 项` : "未在当前页识别到数字",
+      detail: items.length > 0
+        ? `采集到 ${items.length} 项`
+        : ({
+            gemini_web: "未识别到完整的 5 小时和每周用量，请在设置中检查用量限额",
+            flow: "当前页未显示积分余额",
+            google_one_ai: "点数活动页未显示可识别的 AI 或 Flow 余额",
+          }[site.key] || "未在当前页识别到数字"),
       items,
       debug: debugInfo,
     };
@@ -476,7 +495,12 @@ async function runFullBackgroundSync(triggerLabel = "自动联动", isManual = f
   }
   const cfg = await getConfig();
   if (!cfg.token) {
-    return { ok: false, message: "尚未配置 Antigravity 配对 Token" };
+    return { ok: false, message: "尚未配置 额度中心配对 Token" };
+  }
+  if (cfg.syncStoreId && !(await api.permissions.contains({ permissions: ["cookies"] }))) {
+    const message = "容器权限已撤销，请重新绑定容器或解除绑定";
+    await api.storage.local.set({ syncProgress: message });
+    return { ok: false, blocked: true, message };
   }
 
   const guard = checkRateLimitGuard(cfg, isManual);
@@ -487,7 +511,7 @@ async function runFullBackgroundSync(triggerLabel = "自动联动", isManual = f
 
   const health = await checkAntigravityHealth(cfg.port, cfg.token);
   if (!health.online || !health.authenticated) {
-    return { ok: false, message: "Antigravity 未启动或 Token 不匹配" };
+    return { ok: false, message: "额度中心未启动或 Token 不匹配" };
   }
 
   isSyncRunning = true;
@@ -600,7 +624,7 @@ async function evaluateLinkageTrigger(sourceEvent) {
   if (!guard.allowed) return;
 
   if (sourceEvent === "startup" || becameOnline) {
-    const label = sourceEvent === "startup" ? "浏览器启动自动同步" : "Antigravity 上线联动同步";
+    const label = sourceEvent === "startup" ? "浏览器启动自动同步" : "额度中心上线联动同步";
     await runFullBackgroundSync(label, false);
   }
 }
@@ -652,6 +676,8 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         if (items.length === 0) return;
         const cfg = await getConfig();
         if (!cfg.token || !cfg.autoSyncEnabled) return;
+        if (cfg.syncStoreId && (_sender.tab?.cookieStoreId !== cfg.syncStoreId ||
+            !(await api.permissions.contains({ permissions: ["cookies"] })))) return;
         if (host) passiveHostTimestamps.set(host, now);
         const health = await checkAntigravityHealth(cfg.port, cfg.token);
         if (health.online && health.authenticated) {

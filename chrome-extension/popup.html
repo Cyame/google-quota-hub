@@ -10,16 +10,16 @@
     <div class="wrap">
       <header class="head">
         <div>
-          <h1>Google 额度中心 · 同步桥 <span id="extVersion" class="hint" style="font-weight: 500;">v1.5.2</span></h1>
-          <p class="sub">联动浏览器登录态与本地 Antigravity</p>
+          <h1>Google 额度中心 · 同步桥 <span id="extVersion" class="hint" style="font-weight: 500;"></span></h1>
+          <p class="sub">联动浏览器登录态与本地额度中心</p>
         </div>
         <span id="statusBadge" class="badge badge-warn">检测中...</span>
       </header>
 
       <section class="box">
-        <label class="label" for="tokenInput">Antigravity 配对 Token（从插件「设置」复制）</label>
+        <label class="label" for="tokenInput">额度中心配对 Token（从面板「设置」复制）</label>
         <div class="row">
-          <input id="tokenInput" type="text" autocomplete="off" spellcheck="false" placeholder="粘贴 32 位配对 Token" />
+          <input id="tokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 32 位配对 Token" />
           <button id="saveBtn" type="button" class="btn btn-primary">保存</button>
         </div>
         <div class="row-between">
@@ -30,6 +30,15 @@
           <div id="rateLimitHint" class="hint"></div>
           <button id="resetGuardBtn" type="button" class="btn" style="display: none; padding: 3px 7px; font-size: 11px; white-space: nowrap;">解除保护</button>
         </div>
+      </section>
+
+      <section id="containerBox" class="box" style="display: none">
+        <div class="row-between">
+          <span id="containerStatus" role="status">普通标签页</span>
+          <button id="bindContainer" class="btn" type="button">绑定当前容器</button>
+          <button id="unbindContainer" class="btn" type="button" hidden>解除绑定</button>
+        </div>
+        <div class="hint">在已登录 Google 的容器标签页中绑定。仅用 cookies 权限指定容器，不读取 Cookie 内容。绑定后只同步该容器。</div>
       </section>
 
       <section class="box">

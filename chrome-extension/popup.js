@@ -17,21 +17,67 @@ const logList = document.getElementById("logList");
 let currentSites = [];
 let currentEnabledSites = {};
 let currentLogs = [];
-let currentVersion = "1.5.2";
+let currentVersion = chrome.runtime.getManifest().version;
 let currentLastSyncAt = 0;
+let currentSyncStoreId = "";
 let pollTimer = null;
 let isInitialized = false;
+
+const containerBox = document.getElementById("containerBox");
+const bindContainer = document.getElementById("bindContainer");
+const unbindContainer = document.getElementById("unbindContainer");
+const containerStatus = document.getElementById("containerStatus");
+const containerPermission = { permissions: ["cookies"] };
+const supportsContainers = Boolean(globalThis.browser?.runtime.getManifest().optional_permissions?.includes("cookies"));
+
+async function changeContainer(bind) {
+  const wasDisabled = syncNowBtn.disabled;
+  bindContainer.disabled = unbindContainer.disabled = syncNowBtn.disabled = true;
+  try {
+    let syncStoreId = "";
+    if (bind) {
+      if (!(await browser.permissions.request(containerPermission))) {
+        throw new Error("未授权，原设置保留");
+      }
+      const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+      if (tab?.incognito || !/^firefox-container-\d+$/.test(tab?.cookieStoreId)) {
+        throw new Error("请在普通窗口的容器标签页中绑定");
+      }
+      syncStoreId = tab.cookieStoreId;
+    }
+    const previous = await browser.storage.local.get(["syncStoreId", "pendingUpdates", "syncInProgress"]);
+    if (previous.syncInProgress) throw new Error("请等同步结束");
+    if (syncStoreId !== previous.syncStoreId) {
+      if (previous.pendingUpdates?.length) throw new Error("请先连接本地服务，等待缓存同步完成");
+      // Never carry a billing account shortcut into another container.
+      await browser.storage.local.set({
+        syncStoreId, cachedBillingAccountId: "", lastSyncLog: [], syncProgress: "",
+      });
+    }
+    if (!bind) await browser.permissions.remove(containerPermission);
+    loadState();
+  } catch (err) {
+    containerStatus.textContent = err.message;
+    bindContainer.disabled = unbindContainer.disabled = false;
+    syncNowBtn.disabled = wasDisabled;
+  }
+}
+
+if (supportsContainers) {
+  bindContainer.addEventListener("click", () => changeContainer(true));
+  unbindContainer.addEventListener("click", () => changeContainer(false));
+}
 
 function renderStatus(health, token) {
   if (!health || !health.online) {
     statusBadge.className = "badge badge-err";
-    statusBadge.textContent = "Antigravity 未启动";
+    statusBadge.textContent = "额度中心未启动";
   } else if (!token || !health.authenticated) {
     statusBadge.className = "badge badge-warn";
     statusBadge.textContent = "Token 未匹配";
     if (token) {
       logList.innerHTML =
-        '<div class="log-item"><span class="log-err">当前输入的 Token 与本地 Antigravity 不一致，请核对是否误粘了文件夹路径或多余空格，应为 32 位十六进制字符串。</span></div>';
+        '<div class="log-item"><span class="log-err">当前输入的 Token 与本地额度中心 不一致，请核对是否误粘了文件夹路径或多余空格，应为 32 位十六进制字符串。</span></div>';
     }
   } else {
     statusBadge.className = "badge badge-ok";
@@ -107,7 +153,19 @@ function startPolling() {
 function loadState() {
   chrome.runtime.sendMessage({ type: "POPUP_GET_STATE" }, (res) => {
     if (chrome.runtime.lastError || !res) return;
-    currentVersion = res.version || "1.5.2";
+    currentVersion = res.version || currentVersion;
+    if (supportsContainers) {
+      containerBox.style.display = "flex";
+      const id = res.config?.syncStoreId;
+      currentSyncStoreId = id || "";
+      containerStatus.textContent = id ? "已绑定容器 " + id.split("-").pop() : "普通标签页";
+      unbindContainer.hidden = !id;
+      bindContainer.disabled = unbindContainer.disabled = Boolean(res.isSyncRunning);
+      browser.permissions.contains(containerPermission).then(granted => {
+        if (id && !granted) containerStatus.textContent = "已暂停，请重新授权";
+        if (!id && granted) unbindContainer.hidden = false;
+      });
+    }
     if (extVersion) {
       extVersion.textContent = `v${currentVersion}`;
     }
@@ -266,10 +324,15 @@ copyDiagBtn.addEventListener("click", async () => {
     currentLastSyncAt > 0
       ? new Date(currentLastSyncAt).toLocaleString("zh-CN")
       : "尚未完成";
-  const header = `扩展版本: v${currentVersion} | 同步时间: ${timeStr}`;
+  const container = currentSyncStoreId ? "容器 " + currentSyncStoreId.split("-").pop() : "普通标签页";
+  const header = `扩展版本: v${currentVersion} | 同步时间: ${timeStr} | ${container}`;
   const lines = (currentLogs || []).map((item) => {
-    const url = item.debug?.finalUrl || "";
-    const snippet = item.debug?.snippet || "";
+    const redact = value => value
+      .replace(/\b[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}\b/gi, "[结算账号]")
+      .replace(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, "[ID]")
+      .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, "[邮箱]");
+    const url = redact((item.debug?.finalUrl || "").split(/[?#]/)[0]);
+    const snippet = redact(item.debug?.snippet || "");
     return `[${item.site}] 状态=${item.status} | ${item.detail}\nURL: ${url}\n文本摘要: ${snippet}`;
   });
   const text =

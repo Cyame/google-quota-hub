@@ -6,6 +6,8 @@ const manifest = JSON.parse(await readFile(new URL('manifest.json', source), 'ut
 
 // Firefox MV3 uses a non-persistent background page, not a service worker.
 manifest.background = { scripts: [manifest.background.service_worker] };
+// Firefox requires this permission for tabs.create({cookieStoreId}).
+manifest.optional_permissions = ['cookies'];
 manifest.browser_specific_settings = {
   gecko: {
     id: 'google-quota-hub@antigravity.local',

@@ -4,7 +4,7 @@ import {
   applyHostStyleVariables,
   type McpUiHostContext,
 } from "@modelcontextprotocol/ext-apps";
-import { useApp } from "@modelcontextprotocol/ext-apps/react";
+import { useApp, standalone } from "./connection";
 import type {
   CategoryId,
   ComputedQuotaItem,
@@ -218,6 +218,37 @@ export const App: React.FC = () => {
     },
     [app, isConnected]
   );
+
+  const [checkingUsage, setCheckingUsage] = useState(false);
+  const [usageProblem, setUsageProblem] = useState("");
+  const refreshUsage = useCallback(async (manual: boolean) => {
+    if (!standalone || !app || !isConnected) return;
+    setCheckingUsage(true);
+    try {
+      const response = await app.callServerTool({ name: "app_sync_antigravity", arguments: { manual } });
+      const result = response.structuredContent as { ok?: boolean; message?: string; dashboard?: DashboardPayload };
+      if (!result?.dashboard) throw new Error();
+      setDashboard(result.dashboard);
+      setUsageProblem(result.ok ? "" : result.message || "Antigravity 同步失败");
+      if (manual && result.ok) setNotice({ type: "success", text: result.message || "Antigravity 已同步" });
+    } catch {
+      setUsageProblem("Antigravity 查询未完成，保留上次数据。");
+    } finally {
+      setCheckingUsage(false);
+    }
+  }, [app, isConnected]);
+
+  useEffect(() => {
+    if (!standalone || !isConnected) return;
+    const check = () => { if (document.visibilityState === "visible") void refreshUsage(false); };
+    check();
+    const timer = setInterval(check, 5 * 60_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [refreshUsage, isConnected]);
 
   const handleQuickAdjust = useCallback(
     async (
@@ -471,6 +502,11 @@ export const App: React.FC = () => {
         </div>
 
         <div className="hub-actions">
+          {standalone && <button type="button" className="btn"
+            disabled={checkingUsage || !isConnected} onClick={() => refreshUsage(true)}>
+            <RefreshIcon className={checkingUsage ? "spin" : ""} />
+            {checkingUsage ? "查询中…" : "同步 Antigravity"}
+          </button>}
           <button
             type="button"
             className="btn"
@@ -479,7 +515,7 @@ export const App: React.FC = () => {
             title="调用 GCP Cloud Monitoring 与 Billing Budgets API 同步"
           >
             <RefreshIcon className={syncing ? "spin" : ""} />
-            {syncing ? "同步中..." : "立即同步"}
+            {syncing ? "同步中..." : "同步 GCP"}
           </button>
           <button
             type="button"
@@ -553,19 +589,26 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {usageProblem && <div className="notice notice-warning">{usageProblem}</div>}
+      {dashboard?.items.some((item) => item.synced === false) && (
+        <div className="banner">
+          待同步表示用量未知。赠金按原始额度比例汇总为美元参考值，不代表实时汇率。
+        </div>
+      )}
+
       {/* 顶部总览 KPI 条 */}
       {dashboard && (
         <section className="kpi-grid" aria-label="核心额度总览">
           <div className="kpi-card">
             <div className="kpi-label">
-              <span>剩余赠金总额</span>
+              <span>已同步赠金（按比例）</span>
               <span className="badge badge-blue">USD</span>
             </div>
             <div className="kpi-value">
               ${dashboard.summary.remainingCreditsUsd.toFixed(2)}
             </div>
             <div className="kpi-meta">
-              <span>总赠金 ${dashboard.summary.totalCreditsUsd.toFixed(2)}</span>
+              <span>已同步总额 ${dashboard.summary.totalCreditsUsd.toFixed(2)}</span>
               <span>
                 浏览器同步 {dashboard.bridge?.syncedItemsCount ?? 0} 项 · API {dashboard.summary.apiSyncedCount} 项
               </span>
@@ -603,16 +646,15 @@ export const App: React.FC = () => {
 
           <div className="kpi-card">
             <div className="kpi-label">
-              <span>AI 积分池 & Colab 算力</span>
-              <span className="badge badge-neutral">AI Pro</span>
+              <span>Google One AI 点数</span>
+
             </div>
             <div className="kpi-value">
-              {dashboard.summary.aiCreditsRemaining.toLocaleString("zh-CN")}{" "}
-              <span style={{ fontSize: 12, fontWeight: 500 }}>Cr</span>
+              {dashboard.items.find(i => i.id === "extra-ai-credits" && i.synced)?.remaining.toLocaleString("zh-CN") ?? "待同步"}
             </div>
             <div className="kpi-meta">
-              <span>Colab 剩余 {dashboard.summary.colabRemainingCu} CU</span>
-              <span>共追踪 {dashboard.summary.totalItems} 项</span>
+              <span>Flow {dashboard.items.find(i => i.id === "flow-credits" && i.synced)?.remaining.toLocaleString("zh-CN") ?? "待同步"}</span>
+              <span>Colab {dashboard.items.find(i => i.id === "google-colab-cu" && i.synced)?.remaining ?? "待同步"} CU</span>
             </div>
           </div>
 

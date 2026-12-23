@@ -56,7 +56,7 @@ function extractPointNumber(point: TimeSeriesPoint): number {
 
 function budgetToUsd(budget: BudgetItem): number | undefined {
   const amt = budget.amount?.specifiedAmount;
-  if (!amt) return undefined;
+  if (!amt || amt.currencyCode?.toUpperCase() !== "USD") return undefined;
   const units = Number(amt.units ?? "0");
   const nanos = Number(amt.nanos ?? 0) / 1e9;
   const total = units + nanos;
@@ -274,7 +274,7 @@ export async function runGcpSync(store: QuotaStore): Promise<GcpSyncResult> {
             detail:
               monthlyBudgetUsd !== undefined
                 ? `Billing Budgets 同步成功：月度预算上限 $${monthlyBudgetUsd} USD`
-                : `已关联 ${billingAccountName}，未检测到固定金额预算（可在 GCP 结算台创建 Budget）`,
+                : `已关联 ${billingAccountName}，没有可按 USD 显示的固定预算`,
           };
         } else {
           billingResult = {

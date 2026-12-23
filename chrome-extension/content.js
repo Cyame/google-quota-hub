@@ -15,7 +15,7 @@
     return Number.isFinite(num) ? Math.round(num * 100) / 100 : null;
   }
 
-  const CURRENCY_SYM = "(?:US\\$|CA\\$|AU\\$|HK\\$|NT\\$|S\\$|JP¥|CN¥|RMB|USD|EUR|GBP|JPY|¥|￥|\\$|€|£|₩)";
+  const CURRENCY_SYM = "(?:US\\$|CA\\$|AU\\$|HK\\$|NT\\$|S\\$|JP[¥￥]|CN[¥￥]|RMB|USD|EUR|GBP|JPY|CNY|¥|￥|\\$|€|£|₩)";
   const NUM_PART = "(\\d+(?:,\\d{3})*(?:\\.\\d+)?)";
 
   function isUsdCurrency(symbol) {
@@ -24,8 +24,8 @@
   }
 
   function formatMoney(symbol, amount) {
-    const sym = String(symbol || "$").trim();
-    const isZeroDecimal = /^(?:JP¥|¥|￥|JPY|₩)$/i.test(sym) && Number.isInteger(amount);
+    const sym = String(symbol || "$").trim().replace(/^(?:JP[¥￥]|JPY)$/i, "JPY ").replace(/^(?:CN[¥￥]|CNY|RMB)$/i, "CNY ");
+    const isZeroDecimal = /^(?:¥|￥|JPY|₩)$/i.test(sym.trim()) && Number.isInteger(amount);
     const formatted = amount.toLocaleString("en-US", {
       minimumFractionDigits: isZeroDecimal ? 0 : 2,
       maximumFractionDigits: 2,
@@ -94,7 +94,7 @@
       ).trim();
       if (
         attr &&
-        /(?:credit|积分|计算单元|compute\s*unit|剩余|remaining)/i.test(attr) &&
+        /(?:credit|点数|积分|计算单元|compute\s*unit|剩余|remaining)/i.test(attr) &&
         !seen.has(attr)
       ) {
         seen.add(attr);
@@ -133,17 +133,63 @@
     ) {
       return "network_or_rate_limit";
     }
+    // The Flow profile menu has a permanent legal notice below the balance.
+    const challengeText = host === "flow.google.com"
+      ? checkHead.replace(/(?:本网站受到|本站受|this site is protected by)\s*reCAPTCHA(?:\s*保护)?/gi, "")
+      : checkHead;
     if (
       /verify you are human|unusual traffic|recaptcha|i'm not a robot|人机验证/i.test(
-        checkHead
+        challengeText
       )
     ) {
       return "verification_or_login";
+    }
+    if (host === "flow.google.com" && /^\/about(?:\/|$)/.test(location.pathname)) {
+      return "public_page";
+    }
+    if (["gemini.google.com", "me.developers.google.com"].includes(host) &&
+        /(?:^|\s)(?:登录|Sign in)(?:\s|$)/i.test(visibleHead) &&
+        document.querySelector('a[href^="https://accounts.google.com/"]')) {
+      return "not_logged_in";
     }
     if (/请登录/i.test(checkHead) && /sign in|登录/i.test(checkHead.slice(0, 800))) {
       return "verification_or_login";
     }
     return null;
+  }
+
+  function extractPointActivity(text) {
+    // Never infer a balance from purchases, activity entries or offers below the totals.
+    const head = text.slice(0, 1600).split(/(?:交易详情|交易日期|交易记录|交易时间|时间戳|(?:您的)?近期活动|最近活动|(?:Your )?Recent activity|Transaction history|Date and time|Activity details)/i)[0]
+      .replace(/[\s\u00a0]+/g, " ").trim();
+    const items = [];
+    const amount = "(\\d{1,3}(?:,\\d{3})+|\\d+)(?![\\d,./%])";
+    const balance = "(?:当前余额|可用余额|剩余(?:的)?|余额|可用|remaining|available|balance|left)";
+    const categories = [
+      ["flow-credits", "(?:Google\\s*)?Flow\\s*(?:credits?|点数|积分)", "Flow"],
+      ["extra-ai-credits", "AI\\s*(?:credits?|点数|积分)", "AI"],
+    ];
+    for (const [id, label, name] of categories) {
+      const boundary = "(?=\\s|$|[,，。·])";
+      const patterns = [
+        label + "\\s*" + balance + "\\s*[:：]?\\s*" + amount + boundary,
+        balance + "\\s*" + label + "\\s*[:：]?\\s*" + amount + boundary,
+        balance + "\\s*" + amount + "\\s*(?:个|点)?\\s*" + label,
+        "(?:^|\\s)" + amount + "\\s*(?:个|点)?\\s*" + label + "\\s*" + balance,
+        label + "\\s*[:：]?\\s*" + amount + boundary,
+        "(?:^|\\s)" + amount + "\\s*(?:个|点)?\\s*" + label + boundary,
+      ];
+      for (const pattern of patterns) {
+        const match = head.match(new RegExp(pattern, "i"));
+        if (!match) continue;
+        const remaining = toNum(match[1]);
+        if (remaining !== null) {
+          items.push({ id, remaining, statusNote: "Google One 点数活动 · " + name + " 余额" });
+          break;
+        }
+      }
+    }
+    return items;
   }
 
   function extractGoogleOne(text) {
@@ -191,27 +237,39 @@
 
     if (usedGb !== null && limitGb !== null && limitGb > 0) {
       const metaMetrics = [];
-      const driveM = text.match(/(?:Google\s*Drive|Google\s*云端硬盘|云端硬盘)[\s\S]{0,40}?(\d+(?:,\d{3})*(?:\.\d+)?)\s*(TB|GB|MB)/i);
-      const photosM = text.match(/(?:Google\s*Photos|Google\s*相册|相册)[\s\S]{0,40}?(\d+(?:,\d{3})*(?:\.\d+)?)\s*(TB|GB|MB)/i);
-      const gmailM = text.match(/Gmail[\s\S]{0,40}?(\d+(?:,\d{3})*(?:\.\d+)?)\s*(TB|GB|MB)/i);
-      if (driveM) metaMetrics.push({ label: "Drive", value: `${driveM[1]} ${driveM[2].toUpperCase()}` });
-      if (photosM) metaMetrics.push({ label: "Photos", value: `${photosM[1]} ${photosM[2].toUpperCase()}` });
-      if (gmailM) metaMetrics.push({ label: "Gmail", value: `${gmailM[1]} ${gmailM[2].toUpperCase()}` });
+      // The introductory text names all three services before the shared total.
+      // Only accept an amount adjacent to a service's label.
+      for (const [label, pattern] of [
+        ["Drive", /(?:Google\s*Drive|(?:Google\s*)?云端硬盘)\s*[:：]?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(TB|GB|MB)/i],
+        ["Photos", /(?:Google\s*Photos|(?:Google\s*)?相册)\s*[:：]?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(TB|GB|MB)/i],
+        ["Gmail", /Gmail\s*[:：]?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(TB|GB|MB)/i],
+      ]) {
+        const match = text.match(pattern);
+        if (match) metaMetrics.push({ label, value: match[1] + " " + match[2].toUpperCase() });
+      }
 
       items.push({
         id: "google-one-storage",
         used: usedGb,
         limit: limitGb,
-        ...(metaMetrics.length > 0 ? { metaMetrics } : {}),
+        metaMetrics,
         statusNote: "已从 Google One 官方页面同步真实存储容量",
       });
     }
 
+    // A membership offer on /ai is not a balance. Match explicit point balances only.
+    const pointBalance = text.match(/(?:剩余|可用)\s*(?:AI\s*点数\s*[:：]?\s*(\d+(?:,\d{3})*)|(\d+(?:,\d{3})*)\s*(?:个\s*)?AI\s*点数)/i);
     const creditsRatio =
       text.match(/(?:AI\s*credits?|AI\s*积分|点\s*AI\s*积分)[\s\S]{0,30}?(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:\/|of|共)\s*(\d+(?:,\d{3})*(?:\.\d+)?)/i) ||
       text.match(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:\/|of|共)\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:点\s*)?(?:AI\s*credits?|AI\s*积分)/i);
 
-    if (creditsRatio) {
+    if (pointBalance) {
+      items.push({
+        id: "extra-ai-credits",
+        remaining: toNum(pointBalance[1] || pointBalance[2]),
+        statusNote: "已从 Google One 同步 AI 点数余额",
+      });
+    } else if (creditsRatio) {
       const first = toNum(creditsRatio[1]);
       const total = toNum(creditsRatio[2]);
       if (first !== null && total !== null && total > 0) {
@@ -324,6 +382,21 @@
     return items;
   }
 
+  // Only use billing fields. A translated page, IP or browser locale is not a billing country.
+  function tagBillingCurrency(items, text) {
+    const currency = text.match(/(?:结算币种|结算货币|账单币种|币种|货币|(?:billing\s+)?currency)\s*[:：]?\s*(JPY\b|CNY\b|RMB\b|日元|日圆|人民币|Japanese yen|Chinese yuan)/i)?.[1];
+    const country = text.match(/(?:结算国家|账单国家|billing country)(?:\s*\/\s*(?:地区|region))?\s*[:：]?\s*(日本|中国大陆|中国内地|JP\b|CN\b|Japan\b|China\b)/i)?.[1];
+    const hint = currency || country;
+    const ids = new Set(Array.from(text.matchAll(/billingAccounts\/([0-9a-f]{6}-[0-9a-f]{6}-[0-9a-f]{6})\b/gi), m => m[1].toUpperCase()));
+    const account = location.pathname.match(/\/billing\/([0-9a-f]{6}-[0-9a-f]{6}-[0-9a-f]{6})\b/i)?.[1]?.toUpperCase()
+      || (ids.size === 1 ? [...ids][0] : undefined);
+    for (const item of items) {
+      if (!item.metaMetrics?.some(m => /[¥￥]/.test(m.value))) continue;
+      if (hint) item.billingCurrency = /^(?:JP|日)/i.test(hint) ? "JPY" : "CNY";
+      else if (account) item.billingAccountId = account;
+    }
+  }
+
   function extractDeveloperProgram(text) {
     const items = [];
     // 必须命中实质赠金卡片文案，避免仅在导航栏出现 "benefits / 福利" 过早误判
@@ -380,7 +453,7 @@
         claimedThisMonth: claimed,
         ...(scaledUsd !== null ? { remaining: scaledUsd } : {}),
         metaMetrics: [{ label: "原币种余额", value: `${localRemText} / ${localGrantText}` }],
-        statusNote: `每月赠金已生效 · 剩余 ${localRemText} / ${localGrantText}（按比例折算 $${scaledUsd ?? 0}/$10）${expirySuffix}`,
+        statusNote: `每月赠金已生效 · 剩余 ${localRemText} / ${localGrantText}（按额度比例显示为 $${scaledUsd ?? 0}/$10）${expirySuffix}`,
       });
       return items;
     }
@@ -420,7 +493,7 @@
     // 1) /billing/<id>/credits 页面：精准匹配 GCP Free Credit（支持 USD 与日元等本地币种）
     const freeCreditRow = text.match(
       new RegExp(
-        `GCP\\s*Free\\s*Credit[\\s\\S]{0,60}?(?:可用|Available)\\s+(?:\\d+(?:\\.\\d+)?%\\s+)?(${CURRENCY_SYM})\\s*${NUM_PART}\\s+(${CURRENCY_SYM})\\s*${NUM_PART}`,
+        `(?:GCP\\s*Free\\s*Credit[\\s\\S]{0,60}?|迎新赠金|Welcome\\s+credits?)\\s*(?:可用|Available)\\s+(?:\\d+(?:\\.\\d+)?%\\s+)?(${CURRENCY_SYM})\\s*${NUM_PART}\\s+(${CURRENCY_SYM})\\s*${NUM_PART}`,
         "i"
       )
     );
@@ -436,7 +509,7 @@
             id: "gcp-credits-billing",
             remaining: rem,
             limit: lim,
-            statusNote: `已从 GCP 赠金页同步：GCP Free Credit 剩余 $${rem.toFixed(2)} / $${lim.toFixed(2)}`,
+            statusNote: `GCP 迎新赠金剩余 $${rem.toFixed(2)} / $${lim.toFixed(2)}`,
           });
         } else {
           const scaledUsd = scaleToUsdLimit(rem, lim, 300);
@@ -447,7 +520,7 @@
             ...(scaledUsd !== null ? { remaining: scaledUsd } : {}),
             limit: 300,
             metaMetrics: [{ label: "原币种赠金", value: `${localRemText} / ${localLimText}` }],
-            statusNote: `已从 GCP 赠金页同步：GCP Free Credit 剩余 ${localRemText} / ${localLimText}（折算 $${scaledUsd ?? 0}/$300）`,
+            statusNote: `GCP 迎新赠金剩余 ${localRemText} / ${localLimText}（按额度比例显示为 $${scaledUsd ?? 0}/$300）`,
           });
         }
       }
@@ -484,7 +557,7 @@
             limit: 10,
             claimedThisMonth: true,
             metaMetrics: [{ label: "原币种余额", value: `${localRemText} / ${localLimText}` }],
-            statusNote: `已从 GCP 赠金页同步月度赠金：剩余 ${localRemText} / ${localLimText}（折算 $${scaledUsd ?? 0}/$10）`,
+            statusNote: `已从 GCP 赠金页同步月度赠金：剩余 ${localRemText} / ${localLimText}（按额度比例显示为 $${scaledUsd ?? 0}/$10）`,
           });
         }
       }
@@ -545,6 +618,23 @@
     return { items, discoveredBillingAccountId };
   }
 
+  let triedFlowMenu = false;
+  function tryFlowMenu() {
+    if (triedFlowMenu || location.hostname !== "flow.google.com" || location.pathname !== "/" ||
+        document.visibilityState !== "hidden") return false;
+    const menus = document.querySelectorAll('button[aria-haspopup="menu"],button[aria-haspopup="true"],button[aria-expanded="false"]');
+    const candidates = Array.from(menus).filter(button => {
+      if (button.disabled || button.type === "submit" && button.form ||
+          button.getAttribute("aria-expanded") === "true" || !button.getClientRects().length) return false;
+      const name = (button.getAttribute("aria-label") || button.title || button.querySelector("img")?.alt || "").trim();
+      return /^(?:(?:open |show )?(?:google )?(?:account|profile|user)(?: menu| avatar| picture)?|(?:打开)?(?:Google\s*)?(?:账号|帐号|账户|个人资料|用户头像)(?:菜单|头像)?)(?:$|[:：])/i.test(name);
+    });
+    if (candidates.length !== 1) return false;
+    triedFlowMenu = true;
+    candidates[0].click();
+    return true;
+  }
+
   function extractFlow(text) {
     const items = [];
     const combined = `${text}\n${getQuotaAriaText()}`;
@@ -564,27 +654,20 @@
     }
 
     const flowMatch =
-      combined.match(/(?:flow\s*credits?|ai\s*credits?|ai\s*积分|credits?\s*remaining|remaining\s*credits?|可用积分|剩余积分)[\s\S]{0,20}?(\d+(?:,\d{3})*)/i) ||
-      combined.match(/(\d+(?:,\d{3})*)\s*(?:flow\s*credits?|ai\s*credits?|ai\s*积分|credits?)/i);
+      combined.match(/(?:^|\s)(\d+(?:,\d{3})*)\s*(?:个\s*)?(?:Google\s*)?Flow\s*(?:credits?|点数|积分)/i) ||
+      combined.match(/(?:flow\s*(?:credits?|点数|积分)|可用积分|剩余积分)\s*(?:remaining|left|余额|剩余)?\s*[:：]?\s*(\d+(?:,\d{3})*)/i);
     if (flowMatch) {
       const rem = toNum(flowMatch[1]);
       if (rem !== null) {
+        const following = combined.slice(flowMatch.index + flowMatch[0].length).trimStart();
+        const nextResetAt = following.startsWith("重置时间") ? pageReset(following.slice(0, 48), 32 * 24) : undefined;
         items.push({
           id: "flow-credits",
           remaining: rem,
+          nextResetAt,
           statusNote: "已从 Google Flow 页面同步创意积分",
         });
       }
-    }
-
-    if (
-      items.length === 0 &&
-      /Google\s*Flow|Flow\s*Music|新建项目|New\s*project|Google\s*One\s*会员/i.test(combined)
-    ) {
-      items.push({
-        id: "flow-credits",
-        statusNote: "已确认 Google Flow 在线（当前首页未展示积分数，打开项目积分面板时自动同步）",
-      });
     }
 
     return {
@@ -593,11 +676,65 @@
     };
   }
 
+  // The clock is shown in the browser's local timezone. Don't guess a reset
+  // from the plan if a page omits it, or turn an expired time into a new cycle.
+  function pageReset(section, maxHours) {
+    const match = section.match(/重置时间\s*[:：]?\s*(?:(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*)?(\d{1,2})[:：](\d{2})(?!\d)/);
+    if (!match) return undefined;
+    const [, mm, dd, hh, min] = match;
+    if ((maxHours > 24 && !mm) || +hh > 23 || +min > 59) return undefined;
+    const now = new Date();
+    const date = new Date(now);
+    if (mm) {
+      const nextYear = now.getMonth() === 11 && +mm === 1;
+      date.setFullYear(now.getFullYear() + Number(nextYear), +mm - 1, +dd);
+      if (date.getMonth() !== +mm - 1 || date.getDate() !== +dd) return undefined;
+    }
+    date.setHours(+hh, +min, 0, 0);
+    if (!mm && date < now) date.setDate(date.getDate() + 1);
+    const delta = date.getTime() - now.getTime();
+    if (delta < 0 || delta > maxHours * 3600000 + 60000) return undefined;
+    return date.toISOString();
+  }
+
   function extractGeminiWeb(text) {
+    const usagePage = /\/usage(?:\/|$)/.test(location.pathname);
+    if (!usagePage) {
+      const dialog = document.querySelector('[role="dialog"], dialog[open]');
+      if (!dialog || !/用量限额|Usage limits/i.test(dialog.innerText)) return [];
+      text = dialog.innerText;
+    } else {
+      const main = document.querySelector('main, [role="main"]')?.innerText;
+      if (main && /用量限额|Usage limits/i.test(main)) text = main;
+    }
+    const normalized = text.replace(/\s+/g, " ").replace(/％/g, "%");
+    const labels = /(?:当前用量|当前使用量|本次用量|当前时段|本时段|当前会话|5\s*小时(?:用量|限额|使用量)|current usage|current session|5[- ]hour (?:limit|usage)|每周(?:用量限额|限额|用量|上限|使用量)|本周用量|一周用量|weekly (?:limit|usage))/gi;
+    const sections = [...normalized.matchAll(labels)];
+    const usage = {};
+    for (let i = 0; i < sections.length; i++) {
+      const label = sections[i];
+      const weekly = /周|weekly/i.test(label[0]);
+      const key = weekly ? "usagePercentWeek" : "usagePercent5h";
+      const part = normalized.slice(label.index + label[0].length, sections[i + 1]?.index).slice(0, 140);
+      const hit = part.match(/(\d+(?:\.\d+)?)\s*%/);
+      if (!hit || Number(hit[1]) > 100 || usage[key] != null) continue;
+      const before = part.slice(0, hit.index);
+      const after = part.slice(hit.index + hit[0].length);
+      const remaining = /(?:剩余|可用|remaining|left)\s*[:：]?\s*$/i.test(before) ||
+        /^\s*(?:remaining|left)\b/i.test(after);
+      usage[key] = remaining ? Math.round((100 - Number(hit[1])) * 100) / 100 : Number(hit[1]);
+      const reset = pageReset(part, weekly ? 7 * 24 : 5);
+      if (reset) usage[weekly ? "resetWeek" : "reset5h"] = reset;
+    }
+    if (usage.usagePercentWeek != null && usage.usagePercent5h != null) {
+      return [{ id: "gemini-web-flagship", ...usage, statusNote: "Gemini 用量限额 · 5 小时和每周已用比例" }];
+    }
+
     const hitLimit = /you['’]ve reached your.*limit|limit reached|已达到.*上限|暂时达到使用上限|try again later/i.test(
       text
     );
     const nearLimit = /almost at your limit|approaching.*limit|即将达到.*上限/i.test(text);
+    if (!hitLimit && !nearLimit) return [];
     const tierMatch = text.match(/\b(Pro|Ultra)\b/);
     const tierStr = tierMatch ? `${tierMatch[1]} 会员` : "网页端";
 
@@ -606,9 +743,7 @@
         id: "gemini-web-flagship",
         statusNote: hitLimit
           ? `已触发限流提示（${tierStr}当前已达周期上限）`
-          : nearLimit
-            ? `接近周期上限（${tierStr}提示即将达限）`
-            : `已确认 ${tierStr}在线（网页端正常，Google 不展示精确剩余次数）`,
+          : `接近周期上限（${tierStr}提示即将达限）`,
       },
     ];
   }
@@ -695,11 +830,14 @@
     return text.replace(/\s+/g, " ").trim().slice(0, 600);
   }
 
-  function extractForCurrentPage() {
+  function extractForCurrentPage(openFlowMenu = false) {
     const visibleText = ((document.body && document.body.innerText) || "").trim();
     const text = getPageText();
     const gate = detectGate(visibleText, text);
-    const snippet = buildSnippet(text);
+    // The usage page also contains the user’s chat titles in its sidebar.
+    const snippet = ["gemini.google.com", "flow.google.com"].includes(location.hostname) ||
+      (location.hostname === "one.google.com" && /\/ai\/activity(?:\/|$)/.test(location.pathname))
+      ? "" : buildSnippet(text);
     if (gate) {
       return {
         skipped: true,
@@ -716,13 +854,17 @@
     let discoveredBillingAccountId;
     let loading = false;
 
-    if (host === "one.google.com") items = extractGoogleOne(text);
+    if (host === "one.google.com") {
+      items = /\/ai\/activity(?:\/|$)/.test(location.pathname) ? extractPointActivity(text) : extractGoogleOne(text);
+    }
     else if (host === "colab.research.google.com") items = extractColab(text);
     else if (host === "developers.google.com" || host === "me.developers.google.com") {
       items = extractDeveloperProgram(text);
+      tagBillingCurrency(items, text);
     } else if (host === "console.cloud.google.com") {
       const gcpRes = extractGcpBilling(text);
       items = gcpRes.items;
+      tagBillingCurrency(items, text);
       discoveredBillingAccountId = gcpRes.discoveredBillingAccountId;
     } else if (
       host === "flow.google.com" ||
@@ -733,6 +875,9 @@
       const flowRes = extractFlow(text);
       items = flowRes.items;
       loading = flowRes.loading;
+      if (openFlowMenu && !items.some(i => i.id === "flow-credits") && tryFlowMenu()) {
+        loading = true;
+      }
     } else if (host === "gemini.google.com") {
       items = extractGeminiWeb(text);
     } else if (host === "notebook.google.com" || host === "notebooklm.google.com") {
@@ -755,7 +900,7 @@
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg && msg.type === "EXTRACT_QUOTA") {
       try {
-        sendResponse(extractForCurrentPage());
+        sendResponse(extractForCurrentPage(msg.openFlowMenu === true));
       } catch (err) {
         sendResponse({
           skipped: true,
@@ -770,7 +915,7 @@
     return false;
   });
 
-  setTimeout(() => {
+  function passiveUpdate() {
     try {
       if (!chrome.runtime?.id) return;
       const result = extractForCurrentPage();
@@ -787,5 +932,21 @@
     } catch {
       // ignore passive extraction error
     }
-  }, 4000);
+  }
+  setTimeout(passiveUpdate, 4000);
+
+  // A user can open the profile menu well after the initial page scan. Only
+  // send a measurement, never the menu content or the user's click target.
+  if (location.hostname === "flow.google.com" && location.pathname === "/") {
+    let pending;
+    document.addEventListener?.("click", event => {
+      if (!event.isTrusted || document.visibilityState !== "visible" || location.pathname !== "/") return;
+      clearTimeout(pending);
+      pending = setTimeout(() => {
+        if (location.pathname === "/" && /(?:Google\s*)?Flow\s*(?:credits?|点数|积分)/i.test(document.body?.innerText || "")) {
+          passiveUpdate();
+        }
+      }, 800);
+    }, true);
+  }
 })();

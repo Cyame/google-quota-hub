@@ -13,6 +13,7 @@ import {
 import { z } from "zod";
 import type { CategoryId, DashboardPayload, PlanTier } from "../shared/types.js";
 import { QuotaStore } from "./store.js";
+import { createUsageSync } from "./antigravity.js";
 import { runGcpSync } from "./gcp-sync.js";
 import { QuotaBridgeServer } from "./bridge.js";
 
@@ -75,6 +76,11 @@ function formatSummaryMarkdown(
   } else {
     lines.push("重点明细：");
     for (const item of items) {
+      if (item.synced === false || item.balanceOnly) {
+        const value = item.synced === false ? "待同步" : `剩余 ${item.remaining} ${item.unit}`;
+        lines.push(`- ${item.name} · ${value}`);
+        continue;
+      }
       const badge =
         item.source === "api_sync"
           ? "API自动同步"
@@ -195,9 +201,8 @@ async function main(): Promise<void> {
   const store = new QuotaStore(dataDir);
   const bridgePort = Number(process.env.QUOTA_HUB_BRIDGE_PORT) || 47921;
   const bridgeServer = new QuotaBridgeServer(store, bridgePort);
-  await bridgeServer.start();
-
-  console.error(`[google-quota-hub] MCP Server starting. Data dir: ${dataDir}`);
+  const web = process.argv.includes("--web");
+  const syncUsage = createUsageSync(store);
 
   const server = new Server(
     {
@@ -479,10 +484,7 @@ async function main(): Promise<void> {
   });
 
   // 3. 工具调用分发
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    const { name, arguments: rawArgs } = request.params;
-    const args = (rawArgs ?? {}) as Record<string, unknown>;
-
+  async function callTool(name: string, args: Record<string, unknown>) {
     try {
       switch (name) {
         case "open_quota_hub": {
@@ -592,6 +594,16 @@ async function main(): Promise<void> {
           };
         }
 
+        case "app_sync_antigravity": {
+          if (!web) throw new Error("仅用于独立面板");
+          const { manual } = z.object({ manual: z.boolean().default(false) }).parse(args);
+          const result = await syncUsage(manual);
+          return {
+            content: [{ type: "text", text: result.message }],
+            structuredContent: { ...result, dashboard: store.getDashboard() },
+          };
+        }
+
         case "app_sync_gcp": {
           const result = await runGcpSync(store);
           return {
@@ -640,11 +652,22 @@ async function main(): Promise<void> {
         content: [{ type: "text", text: `工具执行失败：${errMsg}` }],
       };
     }
-  });
+  }
 
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-  console.error("[google-quota-hub] MCP Server connected over stdio.");
+  if (web) {
+    const html = fs.readFileSync(resolveHtmlPath(), "utf8");
+    if (!(await bridgeServer.start({ html, callTool }))) {
+      throw new Error(`无法启动本地额度中心，请检查端口 ${bridgePort} 是否已被占用。`);
+    }
+    console.error(`[google-quota-hub] Dashboard: http://127.0.0.1:${bridgePort}/`);
+  } else {
+    await bridgeServer.start();
+    server.setRequestHandler(CallToolRequestSchema, ({ params }) =>
+      callTool(params.name, params.arguments ?? {})
+    );
+    await server.connect(new StdioServerTransport());
+    console.error("[google-quota-hub] MCP Server connected over stdio.");
+  }
 
   // 启动后自动同步 GCP（若已启用且已配置 Project ID），并每 30 分钟静默刷新
   const startupTimer = setTimeout(() => {

@@ -31,6 +31,7 @@ const SOURCE_META: Record<DataSourceType, { label: string; className: string }> 
 
 function formatVal(val: number, unit: string): string {
   const rounded = Math.round(val * 100) / 100;
+  if (unit === "%") return rounded + "%";
   if (unit.toUpperCase() === "USD") {
     return `$${rounded.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
@@ -62,6 +63,17 @@ export const QuotaCard: React.FC<QuotaCardProps> = ({
   const [calValue, setCalValue] = useState<string>(String(item.remaining));
 
   const sourceInfo = SOURCE_META[item.source];
+  const measured = item.synced !== false;
+  const resetLabel = (iso?: string) => (item.unit === "%" || item.balanceOnly) && iso ? " · " + formatShortTime(iso) : "";
+  const firstWindow = item.unit === "%" && item.cycle === "5h" ? "5 小时 · " : "";
+  const originalAmount = item.metaMetrics?.find(m => /^原币种/.test(m.label))?.value.split(" / ")[0];
+  const showBar = measured && !item.balanceOnly;
+  const hint = ({
+    "gemini-web-flagship": "在 Gemini 网页的设置中查看「用量限额」",
+    "antigravity-quota": "在终端登录 agy 后，点击上方「同步 Antigravity」",
+    "flow-credits": "打开 Google Flow，点击右上角头像查看点数",
+    "extra-ai-credits": "在 Google One 点数活动页查看补充点数",
+  } as Record<string, string>)[item.id];
 
   const openCalibrate = () => {
     setCalMode("set_remaining");
@@ -116,21 +128,21 @@ export const QuotaCard: React.FC<QuotaCardProps> = ({
       <div className="window-block">
         <div className="metric-row">
           <span className="metric-main">
-            剩余 {formatVal(item.remaining, item.unit)}
+            {measured ? firstWindow + "剩余 " + (originalAmount || formatVal(item.remaining, item.unit)) : "余额未知"}
           </span>
-          <span className="metric-sub">
-            已用 {formatVal(item.used, item.unit)} / 共 {formatVal(item.limit, item.unit)}（
-            {item.usagePercent}%）
-          </span>
+          {showBar && <span className="metric-sub">
+            {originalAmount || item.unit === "%" ? "已用 " + item.usagePercent + "%" :
+              <>已用 {formatVal(item.used, item.unit)} / 共 {formatVal(item.limit, item.unit)}（{item.usagePercent}%）</>}
+          </span>}
         </div>
-        <div className="progress-track" role="progressbar" aria-valuenow={item.usagePercent} aria-valuemin={0} aria-valuemax={100}>
+        {showBar && <div className="progress-track" role="progressbar" aria-valuenow={item.usagePercent} aria-valuemin={0} aria-valuemax={100}>
           <div
             className={`progress-fill ${item.alertLevel}`}
             style={{ width: `${Math.min(100, item.usagePercent)}%` }}
           />
-        </div>
+        </div>}
         <div className="countdown-row">
-          <span>{item.countdownLabel}</span>
+          <span>{!measured ? "" : item.balanceOnly && !item.nextResetAt ? "页面仅提供余额" : item.countdownLabel + resetLabel(item.nextResetAt)}</span>
           <span>
             {item.synced === false
               ? "未同步"
@@ -139,7 +151,7 @@ export const QuotaCard: React.FC<QuotaCardProps> = ({
         </div>
         {item.synced === false && (
           <div className="unsynced-hint">
-            尚未同步真实数据（使用浏览器扩展同步，或点击下方「校准」）
+            {hint || "尚未取得用量，可使用浏览器扩展或手动校准"}
           </div>
         )}
         {item.statusNote && (
@@ -148,7 +160,7 @@ export const QuotaCard: React.FC<QuotaCardProps> = ({
       </div>
 
       {/* 双窗口次进度条（例如 Gemini 5h + 每周滚动总上限 / Antigravity） */}
-      {item.secondaryWindow && item.secondaryComputed && (
+      {showBar && item.secondaryWindow && item.secondaryComputed && (
         <div className="window-block is-secondary">
           <div className="metric-row">
             <span className="metric-sub">
@@ -156,8 +168,8 @@ export const QuotaCard: React.FC<QuotaCardProps> = ({
               {formatVal(item.secondaryComputed.remaining, item.secondaryWindow.unit)}
             </span>
             <span className="metric-sub">
-              {item.secondaryWindow.used} / {item.secondaryWindow.limit} {item.secondaryWindow.unit}（
-              {item.secondaryComputed.usagePercent}%）
+              {item.secondaryWindow.unit === "%" ? "已用 " + item.secondaryComputed.usagePercent + "%" :
+                <>{item.secondaryWindow.used} / {item.secondaryWindow.limit} {item.secondaryWindow.unit}（{item.secondaryComputed.usagePercent}%）</>}
             </span>
           </div>
           <div className="progress-track">
@@ -167,7 +179,7 @@ export const QuotaCard: React.FC<QuotaCardProps> = ({
             />
           </div>
           <div className="countdown-row">
-            <span>{item.secondaryComputed.countdownLabel}</span>
+            <span>{item.secondaryComputed.countdownLabel}{resetLabel(item.secondaryWindow.nextResetAt)}</span>
           </div>
         </div>
       )}

@@ -1,3 +1,4 @@
+import type { Usage } from "./antigravity.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -6,6 +7,7 @@ import type {
   AlertThresholds,
   BridgeConfigPublic,
   BrowserSyncPayload,
+  BrowserSyncItemUpdate,
   ComputedQuotaItem,
   DashboardPayload,
   DashboardSummary,
@@ -25,6 +27,12 @@ import {
 } from "./presets.js";
 
 const SCHEMA_VERSION = 2;
+
+// Older bridges also send these notes for signed-out and marketing pages.
+function unverifiedPage(id: string, note?: string): boolean {
+  return (id === "gemini-web-flagship" && /^已确认 .*在线（网页端正常/.test(note ?? "")) ||
+    (id === "flow-credits" && !!note?.startsWith("已确认 Google Flow 在线（当前首页未展示积分数"));
+}
 
 function clampNumber(value: number, min = 0): number {
   if (!Number.isFinite(value)) return min;
@@ -177,13 +185,23 @@ export class QuotaStore {
             items = [...cleanPresets, ...customItems];
           }
 
+          let corrected = false;
+          for (const item of items) {
+            if (item.source === "browser_sync" && unverifiedPage(item.id, item.statusNote)) {
+              item.synced = false;
+              item.statusNote = "旧版扩展仅检测到页面，未验证登录状态或额度";
+              corrected = true;
+            }
+          }
           const merged: PersistedState = {
             schemaVersion: SCHEMA_VERSION,
             plan: parsed.plan,
             items,
             gcp: { ...fallback.gcp, ...(parsed.gcp ?? {}) },
             thresholds: { ...fallback.thresholds, ...(parsed.thresholds ?? {}) },
-            bridgeMeta: parsed.bridgeMeta ?? {},
+            bridgeMeta: corrected
+              ? { ...parsed.bridgeMeta, lastBrowserSyncMessage: "已排除仅检测到网页的记录，保留原有数值" }
+              : parsed.bridgeMeta ?? {},
             updatedAt: parsed.updatedAt ?? new Date().toISOString(),
           };
           this.rolloverMonthFlags(merged);
@@ -210,6 +228,8 @@ export class QuotaStore {
     const rollingCycles = new Set<ResetCycle>(["5h", "daily", "weekly", "monthly"]);
     let changed = false;
     for (const item of state.items) {
+      // Never advance an observed reset using a preset schedule.
+      if (item.balanceOnly || (item.unit === "%" && (item.source === "api_sync" || item.source === "browser_sync"))) continue;
       if (item.claimableMonthly && item.claimedMonthKey !== currentMonth) {
         item.claimedMonthKey = currentMonth;
         item.claimedThisMonth = false;
@@ -323,14 +343,14 @@ export class QuotaStore {
           ? item.expiresAt ?? item.nextResetAt
           : item.nextResetAt;
       const usagePercent = calcPercent(item.used, item.limit);
-      const primaryAlert = calcAlertLevel(usagePercent, state.thresholds);
+      const primaryAlert = item.synced === false ? "normal" : calcAlertLevel(usagePercent, state.thresholds);
 
       let secondaryComputed: ComputedQuotaItem["secondaryComputed"];
       let effectiveAlert: AlertLevel = primaryAlert;
 
       if (item.secondaryWindow) {
         const secPct = calcPercent(item.secondaryWindow.used, item.secondaryWindow.limit);
-        const secAlert = calcAlertLevel(secPct, state.thresholds);
+        const secAlert = item.synced === false ? "normal" : calcAlertLevel(secPct, state.thresholds);
         if (
           secAlert === "critical" ||
           (secAlert === "warning" && effectiveAlert === "normal")
@@ -351,6 +371,16 @@ export class QuotaStore {
 
       return {
         ...item,
+        ...(item.id === "gemini-web-flagship" ? { officialUrl: "https://gemini.google.com/usage", officialLinkLabel: "用量限额" } : {}),
+        ...(item.id === "extra-ai-credits" ? { officialUrl: "https://one.google.com/ai/activity", officialLinkLabel: "点数活动" } : {}),
+        ...(item.id === "flow-credits" ? {
+          officialUrl: "https://flow.google.com/", officialLinkLabel: "Google Flow",
+          subtitle: "Google Flow 头像菜单中的可用点数",
+        } : {}),
+        ...(item.id === "antigravity-quota" ? {
+          officialUrl: "https://antigravity.google/docs/cli/commands/usage/",
+          officialLinkLabel: "查询说明", notes: "使用 agy usage --json 查询已登录账号的分组配额。",
+        } : {}),
         remaining: clampNumber(item.limit - item.used),
         usagePercent,
         alertLevel: effectiveAlert,
@@ -359,7 +389,7 @@ export class QuotaStore {
       };
     });
 
-    const usdItems = computedItems.filter((i) => i.unit.toUpperCase() === "USD");
+    const usdItems = computedItems.filter((i) => i.synced && i.unit.toUpperCase() === "USD");
     const remainingCreditsUsd = clampNumber(
       usdItems.reduce((sum, i) => sum + i.remaining, 0)
     );
@@ -370,7 +400,7 @@ export class QuotaStore {
     const devCredit = computedItems.find((i) => i.id === "dev-program-credit");
     const colabItem = computedItems.find((i) => i.id === "google-colab-cu");
     const creditPoolItems = computedItems.filter(
-      (i) => i.category === "ai_credits_media" && i.unit === "Credits"
+      (i) => i.synced && i.category === "ai_credits_media" && i.unit === "Credits"
     );
 
     const warningCount = computedItems.filter((i) => i.alertLevel === "warning").length;
@@ -421,6 +451,7 @@ export class QuotaStore {
 
     const nextItem: QuotaItem = {
       ...(existing ?? {}),
+      balanceOnly: false,
       id,
       name: input.name.trim(),
       subtitle: input.subtitle?.trim() ?? existing?.subtitle,
@@ -497,7 +528,7 @@ export class QuotaStore {
     const nowIso = now.toISOString();
     const nextItems = this.state.items.map((item) => {
       if (item.id !== params.id) return item;
-      const updated: QuotaItem = { ...item, synced: true, updatedAt: nowIso };
+      const updated: QuotaItem = { ...item, balanceOnly: false, synced: true, updatedAt: nowIso };
       const delta = params.amount ?? item.step ?? 1;
 
       switch (params.action) {
@@ -597,6 +628,45 @@ export class QuotaStore {
     return this.getDashboard();
   }
 
+  public applyAntigravityUsage(usage: Usage): void {
+    const now = new Date().toISOString();
+    const items = this.getRawState().items.map((item): QuotaItem => {
+      if (item.id !== "antigravity-quota") return item;
+      return {
+        ...item, source: "api_sync", synced: true, updatedAt: now,
+        subtitle: usage.name + " · 5 小时和每周用量",
+        unit: "%", used: usage.used5h, limit: 100, step: 1,
+        cycle: "5h", nextResetAt: usage.reset5h,
+        secondaryWindow: { label: "每周", unit: "%", used: usage.usedWeek,
+          limit: 100, cycle: "weekly", nextResetAt: usage.resetWeek },
+        statusNote: "来自 Antigravity CLI · " + usage.name, metaMetrics: usage.others,
+      };
+    });
+    this.persist({ ...this.state, items });
+  }
+
+  private localizeBilling(update: BrowserSyncItemUpdate): BrowserSyncItemUpdate {
+    if (!["dev-program-credit", "gcp-credits-billing"].includes(update.id)) return update;
+    let code = update.billingCurrency;
+    if (!code && update.billingAccountId) {
+      const file = path.join(this.dataDir, "billing-currencies.json");
+      try {
+        const mapping = JSON.parse(fs.readFileSync(file, "utf8"));
+        const configured = mapping[update.billingAccountId];
+        if (configured === "JPY" || configured === "CNY") code = configured;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") console.warn("无法读取账单币种配置");
+      }
+    }
+    const format = (value: string) => value.replace(/(?<![A-Za-z])[¥￥]\s*([\d,]+(?:\.\d+)?)/g, (_, digits) =>
+      code ? code + " " + digits : "¥" + digits + "（币种未确认）");
+    return {
+      ...update,
+      statusNote: update.statusNote && format(update.statusNote),
+      metaMetrics: update.metaMetrics?.map(m => ({ ...m, value: format(m.value) })) ?? [],
+    };
+  }
+
   public applyBrowserSync(payload: BrowserSyncPayload): {
     ok: boolean;
     updatedIds: string[];
@@ -605,13 +675,44 @@ export class QuotaStore {
     dashboard: DashboardPayload;
   } {
     const nowIso = new Date().toISOString();
-    const updateMap = new Map(payload.items.map((u) => [u.id, u]));
+    const updateMap = new Map(payload.items.map((u) => [u.id, this.localizeBilling(u)]));
     const updatedIds: string[] = [];
+    let ignoredPage = false;
 
     const nextItems = this.state.items.map((item) => {
       const u = updateMap.get(item.id);
       if (!u) return item;
+      if (unverifiedPage(u.id, u.statusNote) && u.used == null && u.remaining == null &&
+          u.limit == null && u.secondaryUsed == null && u.secondaryLimit == null &&
+          u.claimedThisMonth == null && !u.metaMetrics?.length) {
+        ignoredPage = true;
+        return item;
+      }
 
+      if (item.id === "gemini-web-flagship") {
+        // Status text is not a measurement. Never invent a weekly or 5-hour value.
+        if (u.usagePercent5h == null || u.usagePercentWeek == null) {
+          if (!u.statusNote) return item;
+          return { ...item, statusNote: u.statusNote };
+        }
+        updatedIds.push(item.id);
+        return {
+          ...item, source: "browser_sync" as const, synced: true,
+          unit: "%", step: 1, used: u.usagePercent5h, limit: 100,
+          nextResetAt: u.reset5h, updatedAt: nowIso, statusNote: u.statusNote,
+          secondaryWindow: { label: "每周", cycle: "weekly" as const, unit: "%", limit: 100, used: u.usagePercentWeek, nextResetAt: u.resetWeek },
+        };
+      }
+      if (["extra-ai-credits", "flow-credits", "flow-music-credits"].includes(item.id) &&
+          u.remaining != null && u.limit == null && u.used == null) {
+        updatedIds.push(item.id);
+        return {
+          ...item, source: "browser_sync" as const, synced: true, balanceOnly: true,
+          used: 0, limit: u.remaining, statusNote: u.statusNote, updatedAt: nowIso,
+          nextResetAt: u.nextResetAt ?? (item.balanceOnly && item.nextResetAt && item.nextResetAt > nowIso
+            ? item.nextResetAt : undefined), expiresAt: undefined,
+        };
+      }
       updatedIds.push(item.id);
       const nextLimit =
         typeof u.limit === "number" && Number.isFinite(u.limit) && u.limit >= 0
@@ -645,6 +746,7 @@ export class QuotaStore {
         ...item,
         source: "browser_sync" as const,
         synced: true,
+        balanceOnly: false,
         used: nextUsed,
         limit: nextLimit,
         claimedThisMonth:
@@ -652,7 +754,7 @@ export class QuotaStore {
             ? u.claimedThisMonth
             : item.claimedThisMonth,
         metaMetrics: u.metaMetrics ?? item.metaMetrics,
-        statusNote: u.statusNote !== undefined ? u.statusNote : item.statusNote,
+        statusNote: unverifiedPage(u.id, u.statusNote) ? undefined : u.statusNote,
         notes: u.notes !== undefined ? u.notes : item.notes,
         secondaryWindow: nextSecondary,
         updatedAt: nowIso,
@@ -666,7 +768,9 @@ export class QuotaStore {
     const message =
       updatedIds.length > 0
         ? `浏览器扩展本次更新 ${updatedIds.length} 项（共已同步 ${totalBrowserSynced} 项真实数据）${triggerLabel}`
-        : `收到浏览器同步请求，但未匹配到可更新的额度项${triggerLabel}`;
+        : ignoredPage
+          ? "扩展仅检测到页面，未获取额度，已保留上次数据"
+          : `收到浏览器同步请求，但未匹配到可更新的额度项${triggerLabel}`;
 
     this.persist({
       ...this.state,

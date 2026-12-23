@@ -5,6 +5,14 @@ import type { QuotaStore } from "./store.js";
 const MAX_BODY_BYTES = 512 * 1024;
 
 const BrowserSyncItemSchema = z.object({
+  billingAccountId: z.string().regex(/^[A-F0-9]{6}-[A-F0-9]{6}-[A-F0-9]{6}$/).optional(),
+  billingCurrency: z.enum(["JPY", "CNY"]).optional(),
+  usagePercent5h: z.number().min(0).max(100).optional(),
+  usagePercentWeek: z.number().min(0).max(100).optional(),
+  reset5h: z.string().datetime().optional(),
+  resetWeek: z.string().datetime().optional(),
+  nextResetAt: z.string().datetime().optional(),
+  balanceOnly: z.boolean().optional(),
   id: z.string().min(1),
   used: z.number().min(0).optional(),
   remaining: z.number().min(0).optional(),
@@ -91,6 +99,66 @@ function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
   });
 }
 
+interface WebDashboard {
+  html: string;
+  callTool: (name: string, args: Record<string, unknown>) => Promise<unknown>;
+}
+
+const DashboardRequest = z.object({
+  name: z.string().startsWith("app_"),
+  arguments: z.record(z.unknown()).default({}),
+});
+
+// The dashboard is same-origin only. Never apply the extension bridge's CORS
+// headers to this endpoint: the settings response contains the pairing token.
+async function serveDashboard(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  dashboard: WebDashboard,
+  host: string,
+  path: string
+): Promise<void> {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "same-origin");
+  res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  if (req.headers.host !== host) {
+    res.writeHead(403).end();
+    return;
+  }
+  if (req.method === "GET" && path === "/") {
+    res.setHeader("Content-Security-Policy", [
+      "default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'",
+      "connect-src 'self'", "img-src data:", "frame-ancestors 'none'",
+      "form-action 'none'", "base-uri 'none'",
+    ].join("; "));
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end(dashboard.html);
+    return;
+  }
+  // A privacy policy can suppress Origin on a same-origin POST. In that
+  // case require the browser's own Fetch Metadata in addition to the custom header.
+  const origin = req.headers.origin;
+  const site = req.headers["sec-fetch-site"];
+  const sameOrigin = origin === `http://${host}` ||
+    ((!origin || origin === "null") && site === "same-origin");
+  if (req.method !== "POST" || path !== "/api/tool" ||
+      !sameOrigin || (site && site !== "same-origin") ||
+      req.headers["x-quota-dashboard"] !== "1" ||
+      req.headers["content-type"] !== "application/json") {
+    res.writeHead(403).end();
+    return;
+  }
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  try {
+    const input = DashboardRequest.parse(await readJsonBody(req));
+    const result = await dashboard.callTool(input.name, input.arguments);
+    res.end(JSON.stringify(result));
+  } catch {
+    res.writeHead(400).end(JSON.stringify({ error: "无效的面板请求" }));
+  }
+}
+
 export class QuotaBridgeServer {
   private readonly store: QuotaStore;
   private readonly port: number;
@@ -106,9 +174,14 @@ export class QuotaBridgeServer {
     return this.running;
   }
 
-  public start(): Promise<boolean> {
+  public start(dashboard?: WebDashboard): Promise<boolean> {
     return new Promise((resolve) => {
       const server = http.createServer(async (req, res) => {
+        const urlPath = (req.url ?? "/").split("?")[0];
+        if (dashboard && (urlPath === "/" || urlPath === "/api/tool")) {
+          return serveDashboard(req, res, dashboard, `127.0.0.1:${this.port}`, urlPath);
+        }
+
         const origin =
           typeof req.headers.origin === "string" ? req.headers.origin : undefined;
 
@@ -131,7 +204,6 @@ export class QuotaBridgeServer {
           return;
         }
 
-        const urlPath = (req.url ?? "/").split("?")[0];
         const tokenHeader = req.headers["x-quota-hub-token"];
         const providedToken =
           typeof tokenHeader === "string" ? tokenHeader.trim() : "";

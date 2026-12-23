@@ -66,6 +66,7 @@ export interface QuotaItem {
   notes?: string;
   updatedAt: string;
   synced?: boolean;
+  balanceOnly?: boolean;
   statusNote?: string;
   // Special capability flags
   claimableMonthly?: boolean;
@@ -116,6 +117,14 @@ export interface BridgeConfigPublic {
 }
 
 export interface BrowserSyncItemUpdate {
+  billingAccountId?: string;
+  billingCurrency?: "JPY" | "CNY";
+  usagePercent5h?: number;
+  usagePercentWeek?: number;
+  reset5h?: string;
+  resetWeek?: string;
+  nextResetAt?: string;
+  balanceOnly?: boolean;
   id: string;
   used?: number;
   remaining?: number;
